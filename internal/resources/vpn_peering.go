@@ -107,7 +107,8 @@ func (r *vpnPeeringResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"immutable, and the derived attributes cannot be changed independently of them. Creation is " +
 			"SYNCHRONOUS (no task/polling). The generated pre-shared key is never returned by the API " +
 			"(encrypted + hidden server-side) and is not a create input either, so it is not exposed by " +
-			"this resource at all. Import with a composite id: \"<vpn_gateway_id>/<peering_id>\".",
+			"this resource at all. Import with a composite id: \"<vpn_gateway_id>/<peering_id>\"." +
+			" If the token's account or project permissions later stop allowing it to view the far end (the API answers remote_hidden), a refresh keeps remote_gateway_id, name, public_key and endpoint at their last known values and shows a warning, so no replacement is planned. Creating a peering to a remote gateway the token cannot manage or view fails with a not-found error and creates nothing. Importing a peering whose far end is hidden is refused, because remote_gateway_id cannot be learned; import with a token that may view both gateways.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,
@@ -214,6 +215,16 @@ func (r *vpnPeeringResource) Create(ctx context.Context, req resource.CreateRequ
 
 	created, err := r.client.CreateVpnPeering(ctx, gwID, remoteID)
 	if err != nil {
+		if client.IsNotFound(err) {
+			resp.Diagnostics.AddError(
+				"Error creating VPN peering",
+				fmt.Sprintf("The remote VPN gateway %q was not found for this token. It does not exist, or "+
+					"the token's account or project permissions do not allow it to manage or view that "+
+					"gateway and its VPC (the API answers the same 404 for all three). Nothing was created. "+
+					"Check remote_gateway_id and the permissions of the token.", remoteID),
+			)
+			return
+		}
 		resp.Diagnostics.Append(diagFromErr("Error creating VPN peering", err))
 		return
 	}
@@ -260,7 +271,37 @@ func (r *vpnPeeringResource) Read(ctx context.Context, req resource.ReadRequest,
 		return
 	}
 
+	if vpnPeeringRemoteHidden(obj) {
+		if state.RemoteGatewayID.IsNull() || state.RemoteGatewayID.IsUnknown() || state.RemoteGatewayID.ValueString() == "" {
+			// Import of a peering whose far end this token may not view: the
+			// remote fields cannot be known, and remote_gateway_id is a
+			// required, replace-forcing input. Importing it would plan a
+			// replace on the next run, so refuse instead.
+			resp.Diagnostics.AddError(
+				"Cannot import a VPN peering whose far end is hidden",
+				"The API reports remote_hidden for this peering: the token's account or project "+
+					"permissions do not allow it to view the remote gateway or its VPC, so "+
+					"remote_gateway_id cannot be learned. Import it with a token that may view both "+
+					"gateways, or leave this peering unmanaged.",
+			)
+			return
+		}
+		resp.Diagnostics.AddWarning(
+			"VPN peering far end is not visible to this token",
+			"The API reports remote_hidden for this peering: the token may not view the remote gateway "+
+				"or its VPC. remote_gateway_id, name, public_key and endpoint are kept at their last "+
+				"known values; only the routed ranges (allowed_ips) and this side's fields are refreshed.",
+		)
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, vpnPeeringStateFromAPI(obj, state))...)
+}
+
+// vpnPeeringRemoteHidden reports whether the API answer says the far end of
+// the peering is not visible to the caller (remote_hidden: true).
+func vpnPeeringRemoteHidden(obj map[string]any) bool {
+	b, _ := obj["remote_hidden"].(bool)
+	return b
 }
 
 // Update is unreachable in practice: vpn_gateway_id and remote_gateway_id are
@@ -327,6 +368,19 @@ func (r *vpnPeeringResource) ImportState(ctx context.Context, req resource.Impor
 // the instant the API ever omitted/emptied them, tripping Terraform's
 // "inconsistent result after apply" check.
 func vpnPeeringStateFromAPI(obj map[string]any, prior vpnPeeringModel) vpnPeeringModel {
+	if vpnPeeringRemoteHidden(obj) {
+		// The far end is hidden from this token: the answer carries null or
+		// neutral remote fields. Keep the last known values so the plan sees
+		// no change (remote_gateway_id is RequiresReplace).
+		hidden := map[string]any{}
+		for k, v := range obj {
+			hidden[k] = v
+		}
+		for _, k := range []string{"remote_gateway_id", "name", "public_key", "endpoint"} {
+			delete(hidden, k)
+		}
+		obj = hidden
+	}
 	m := vpnPeeringModel{
 		ID:              stringFromAPI(obj, "id", prior.ID),
 		VPNGatewayID:    prior.VPNGatewayID, // from the path
