@@ -10206,6 +10206,7 @@
       "method": "POST",
       "path": "/api/instance/{user_instanceId}/backups",
       "surface": "user",
+      "contract_notes": "RBD-PBS-TEXT: a backup of a server with a Ceph disk to a Proxmox Backup Server destination is refused with HTTP 409 and reason `backup_ceph_pbs_unsupported` (message: backups are not available for this server yet), before anything is queued. Nothing else in the request or the success response changes. The MCP tool passes the error through; the OpenTofu provider has no resource for this action.",
       "opentofu": {
         "status": "excluded",
         "reason": "imperative action, not representable as declarative IaC"
