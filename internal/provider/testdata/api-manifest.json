@@ -130,7 +130,7 @@
       "every read (GET)",
       "user POST /api/instance/{user_instanceId}/power/*, reset-password, rescue, vnc/{action}, POST and DELETE ssh-session",
       "user POST /api/instance/{user_instanceId}/ip/{user_instanceIpId}/rdns",
-      "user PATCH /api/instance/{user_instanceId} and the stored settings (update-name, boot-order, tpm, secure-boot)",
+      "user PATCH /api/instance/{user_instanceId} and the stored settings (update-name, boot-order, tpm, secure-boot, firmware)",
       "user DELETE /api/cloud-service/instances/{user_instanceId}, DELETE /api/self-provisioning/instances/{user_instanceId}",
       "user DELETE /api/instance/{user_instanceId}/backup/{user_instanceBackupId}, POST /api/instance/{user_instanceId}/backups/destroy"
     ],
@@ -11227,11 +11227,11 @@
       "surface": "user",
       "opentofu": {
         "status": "excluded",
-        "reason": "imperative action, not representable as declarative IaC"
+        "reason": "firmware is an instance state value (like TPM and Secure Boot, which the provider does not model either); modelling firmware, secure_boot and tpm together as instance attributes is a follow-up, not part of this patch"
       },
       "mcp": {
         "status": "excluded",
-        "reason": "imperative instance lifecycle op deferred to a future power-ops tool phase (v1 MCP is declarative CRUD + safe actions)"
+        "reason": "firmware, Secure Boot and TPM settings are not exposed as MCP tools yet; a follow-up adds them together"
       }
     },
     {
