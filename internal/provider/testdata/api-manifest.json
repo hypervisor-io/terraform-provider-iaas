@@ -2369,7 +2369,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist; local storage creation requires hypervisor_id and resolves a supported backend type (omitted or null selects QCOW2); successful creation returns data.storage_id as a named scalar; a create whose targeted nodes are all Proxmox VE (local: a Proxmox hypervisor_id; shared: every selected hypervisor) is refused with 422 because such a pool comes from the PVE storage sync, never from a create through the KVM agent"
       },
-      "contract_notes": "Ceph RBD pools: optional data_4 is the Monitors list (host names, IPv4 or [IPv6] with an optional port, separated by commas, at most 16; anything else is a 422 on data_4); empty means the node reads the monitors from the cluster. data_4 and last_probe_warning (the node's check of what QEMU needs, null when ready) are admin-only response fields, never on a customer payload. The provider and the MCP server only read storage rows; admin endpoint, excluded from the provider."
+      "contract_notes": "Ceph RBD pools: optional data_4 is the Monitors list (host names, IPv4 or [IPv6] with an optional port, separated by commas, at most 16; anything else is a 422 on data_4); empty means the node reads the monitors from the cluster. data_4 and last_probe_warning (the node's check of what QEMU needs, null when ready) are admin-only response fields, never on a customer payload. The provider and the MCP server only read storage rows; admin endpoint, excluded from the provider. A KVM file pool whose path equals or lies inside the node's MicroVM engine data folder is refused with 422 (success false, reason storage_path_in_microvm_dir, errors.path), nothing created and nothing sent to the node; the storage probe answers the same. New refusal only, no field changed."
     },
     {
       "id": "admin DELETE /api/v1/hypervisor/{hypervisorId}",
@@ -3203,11 +3203,11 @@
       "surface": "admin",
       "opentofu": {
         "status": "excluded",
-        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; task-bearing success returns a named data.task_id; no-task branches omit it"
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; task-bearing success returns a named data.task_id; no-task branches omit it; size is optional, a driver or cache change needs no size; a bus change onto a device name another disk of the instance holds is 422 disk_target_in_use for the boot disk and takes the next free letter for any other disk"
       },
       "mcp": {
         "status": "excluded",
-        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist; task-bearing success returns a named data.task_id; no-task branches omit it"
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist; task-bearing success returns a named data.task_id; no-task branches omit it; size is optional, a driver or cache change needs no size; a bus change onto a device name another disk of the instance holds is 422 disk_target_in_use for the boot disk and takes the next free letter for any other disk"
       },
       "contract_notes": "Shrinking a disk answers 422 with errors.size (it answered 200 success:false); growing and the other fields behave as before. While the node is deleting the instance this answers 409 with reason delete_state (nothing is sent to the node); a failed delete is not refused."
     },
@@ -3247,11 +3247,11 @@
       "surface": "admin",
       "opentofu": {
         "status": "excluded",
-        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; offline imported disk creation requires owner assignment and otherwise returns 409 imported_disk_requires_assignment; omitted or null fstype defaults to ext4; task-bearing success returns a named data.task_id; no-task branches omit it"
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; offline imported disk creation requires owner assignment and otherwise returns 409 imported_disk_requires_assignment; omitted or null fstype defaults to ext4; task-bearing success returns a named data.task_id; no-task branches omit it; optional driver sets the bus of the new disk (default, ide, scsi, sata, virtio, virtio-scsi), absent keeps the pool driver"
       },
       "mcp": {
         "status": "excluded",
-        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist; offline imported disk creation requires owner assignment and otherwise returns 409 imported_disk_requires_assignment; omitted or null fstype defaults to ext4; task-bearing success returns a named data.task_id; no-task branches omit it"
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist; offline imported disk creation requires owner assignment and otherwise returns 409 imported_disk_requires_assignment; omitted or null fstype defaults to ext4; task-bearing success returns a named data.task_id; no-task branches omit it; optional driver sets the bus of the new disk (default, ide, scsi, sata, virtio, virtio-scsi), absent keeps the pool driver"
       },
       "contract_notes": "The target of a new disk is chosen against every device of the guest (its disks, its attached volumes and attaches in flight), so it never collides with a volume; when the node's live domain still holds the chosen target the node picks the next free one and the row follows. A refusal is a plain sentence with a typed `reason` (disk_target_in_use for a target conflict) and leaves no disk row behind. A disk or volume operation can end in a failed task with failure_reason detach_not_confirmed (the disk is still attached because the instance did not release it: shut the instance down and detach again), disk_target_in_use (the target is already used on the instance: nothing was attached, pick another target) or disk_state_unclear (the host could not tell which disk the instance holds: nothing was changed, retry or contact support); the other values of the closed list can also occur (see the task endpoints)."
     },
@@ -4356,12 +4356,12 @@
       "surface": "admin",
       "opentofu": {
         "status": "excluded",
-        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; the answer carries hypervisor_ids (the chosen nodes, null for every node)",
         "notes": "ISO hypervisors is an observed node UUID array (never a JSON string); this surface remains excluded."
       },
       "mcp": {
         "status": "excluded",
-        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase",
+        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase; the answer carries hypervisor_ids (the chosen nodes, null for every node)",
         "notes": "ISO hypervisors is an observed node UUID array (never a JSON string); this surface remains excluded."
       }
     },
@@ -4372,11 +4372,11 @@
       "surface": "admin",
       "opentofu": {
         "status": "excluded",
-        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; optional hypervisor_ids limits which nodes download the file, an empty list means every node"
       },
       "mcp": {
         "status": "excluded",
-        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist; optional hypervisor_ids limits which nodes download the file, an empty list means every node"
       }
     },
     {
@@ -4392,7 +4392,7 @@
       "mcp": {
         "status": "covered",
         "tool": "admin.iso.list",
-        "notes": "ISO hypervisors is an observed node UUID array (never a JSON string); raw-map tools preserve the array."
+        "notes": "ISO hypervisors is an observed node UUID array (never a JSON string); raw-map tools preserve the array. Each item also carries hypervisor_ids (the nodes chosen for the ISO, null for every node), an additive field the raw-map tool passes through unchanged."
       }
     },
     {
@@ -4402,11 +4402,11 @@
       "surface": "admin",
       "opentofu": {
         "status": "excluded",
-        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; optional hypervisor_ids limits which nodes download the file, absent means every node"
       },
       "mcp": {
         "status": "excluded",
-        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist; optional hypervisor_ids limits which nodes download the file, absent means every node"
       }
     },
     {
@@ -5598,6 +5598,7 @@
       "method": "POST",
       "path": "/api/v1/mass-mail/{massMailId}/resume",
       "surface": "admin",
+      "contract_notes": "Refuses with 422 {success:false, reason:'client_mail_off', message} while the Client emails switch (mail.client_enabled) is off; nothing is changed. A queue whose rows were held back by the switch ends PAUSED (not completed) and is resumable once the switch is on; resume re-sends only rows not yet sent.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -5612,6 +5613,7 @@
       "method": "POST",
       "path": "/api/v1/mass-mail/{massMailId}/start",
       "surface": "admin",
+      "contract_notes": "Refuses with 422 {success:false, reason:'client_mail_off', message} while the Client emails switch (mail.client_enabled) is off; nothing is changed. A queue whose rows were held back by the switch ends PAUSED (not completed) and is resumable once the switch is on; resume re-sends only rows not yet sent.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -6822,7 +6824,7 @@
       "method": "GET",
       "path": "/api/v1/system/email-log",
       "surface": "admin",
-      "contract_notes": "Optional `status` filter (sent|failed). Every row carries `status` (sent for all rows written before the field existed) and `error` (null for sent rows; a cleaned one-line transport error for failed rows). A failed row has an empty `html_body` and may have an empty-string `user_id` (recipient is not a panel user). `mailer` is the mailer NAME only (never a configuration). MCP admin.system.email_log: add the optional `status` input and pass the new row fields through.",
+      "contract_notes": "Optional `status` filter (sent|failed|skipped). Every row carries `status` (sent for all rows written before the field existed; skipped for a client mail held back by the Client emails switch) and `error` (null for sent rows; a cleaned one-line transport error for failed rows; the switch reason for skipped rows). A skipped row has an empty `html_body`, like a failed one. A failed row has an empty `html_body` and may have an empty-string `user_id` (recipient is not a panel user). `mailer` is the mailer NAME only (never a configuration). MCP admin.system.email_log: accepts the optional `status` input (sent|failed|skipped) and passes the row fields through.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -11219,6 +11221,96 @@
       "mcp": {
         "status": "excluded",
         "reason": "source_check boolean on the instance VPC interface and, with the optional body field interface=public, on its public interface (anti-spoof switch); owner deferred the MCP tool until after the 3.3.4 release"
+      }
+    },
+    {
+      "id": "user GET /api/instance/{user_instanceId}/disk-import",
+      "method": "GET",
+      "path": "/api/instance/{user_instanceId}/disk-import",
+      "surface": "user",
+      "contract_notes": "Customer disk import (VHDX-5): the newest import of a stopped Windows server, with a stage, one sentence, one percentage and the actions offered now. The download link is never returned (source_host is its host only). Excluded: the import is a one-shot imperative action that replaces a disk, not declarative state.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "status read of an imperative disk import action; not declarative IaC state"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "status read of an imperative disk import action; served with the action, not a management tool or resource"
+      }
+    },
+    {
+      "id": "user POST /api/instance/{user_instanceId}/disk-import",
+      "method": "POST",
+      "path": "/api/instance/{user_instanceId}/disk-import",
+      "surface": "user",
+      "contract_notes": "Customer disk import (VHDX-5): replaces the disk of one stopped Windows server with a VHDX, VHD, VMDK or qcow2 file behind an https link, then prepares Windows for its first start. Typed refusals: 409 instance_running, instance_not_stopped, import_in_progress, snapshot_kept, node_not_capable, delete_state, no_public_address, server_setup_unsupported, import_disabled; 422 url_not_https, url_not_allowed, confirm_required, license_not_available, cloudbase_not_available, windows_server_required, node_not_supported; 503 start_failed. Every power, rebuild, delete, plan change, migration, backup and restore endpoint also answers 409 import_in_progress (power starts and resume: import_in_progress or disk_partial) while an import runs on the server; no request or response field changed. The link is never logged or returned. Excluded: imperative and irreversible for the old disk content, so neither the OpenTofu provider nor the MCP server models it.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative action, not representable as declarative IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "imperative instance lifecycle op deferred to a future power-ops tool phase (v1 MCP is declarative CRUD + safe actions)"
+      }
+    },
+    {
+      "id": "user POST /api/instance/{user_instanceId}/disk-import/cancel",
+      "method": "POST",
+      "path": "/api/instance/{user_instanceId}/disk-import/cancel",
+      "surface": "user",
+      "contract_notes": "Customer disk import (VHDX-5) follow-up action on the newest import of a Windows server (cancel while downloading or checking, keep the imported disk, revert to the original disk within the revert window, activate Windows with the platform licence when the import chose it). Typed refusals with reason, 404 no_import, 409 state conflicts. Excluded: imperative action, not declarative state.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative action, not representable as declarative IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "imperative instance lifecycle op deferred to a future power-ops tool phase (v1 MCP is declarative CRUD + safe actions)"
+      }
+    },
+    {
+      "id": "user POST /api/instance/{user_instanceId}/disk-import/keep",
+      "method": "POST",
+      "path": "/api/instance/{user_instanceId}/disk-import/keep",
+      "surface": "user",
+      "contract_notes": "Customer disk import (VHDX-5) follow-up action on the newest import of a Windows server (cancel while downloading or checking, keep the imported disk, revert to the original disk within the revert window, activate Windows with the platform licence when the import chose it). Typed refusals with reason, 404 no_import, 409 state conflicts. Excluded: imperative action, not declarative state.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative action, not representable as declarative IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "imperative instance lifecycle op deferred to a future power-ops tool phase (v1 MCP is declarative CRUD + safe actions)"
+      }
+    },
+    {
+      "id": "user POST /api/instance/{user_instanceId}/disk-import/revert",
+      "method": "POST",
+      "path": "/api/instance/{user_instanceId}/disk-import/revert",
+      "surface": "user",
+      "contract_notes": "Customer disk import (VHDX-5) follow-up action on the newest import of a Windows server (cancel while downloading or checking, keep the imported disk, revert to the original disk within the revert window, activate Windows with the platform licence when the import chose it). Typed refusals with reason, 404 no_import, 409 state conflicts. Excluded: imperative action, not declarative state.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative action, not representable as declarative IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "imperative instance lifecycle op deferred to a future power-ops tool phase (v1 MCP is declarative CRUD + safe actions)"
+      }
+    },
+    {
+      "id": "user POST /api/instance/{user_instanceId}/windows-reactivate",
+      "method": "POST",
+      "path": "/api/instance/{user_instanceId}/windows-reactivate",
+      "surface": "user",
+      "contract_notes": "Customer disk import (VHDX-5) follow-up action on the newest import of a Windows server (cancel while downloading or checking, keep the imported disk, revert to the original disk within the revert window, activate Windows with the platform licence when the import chose it). Typed refusals with reason, 404 no_import, 409 state conflicts. Excluded: imperative action, not declarative state.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative action, not representable as declarative IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "imperative instance lifecycle op deferred to a future power-ops tool phase (v1 MCP is declarative CRUD + safe actions)"
       }
     },
     {
@@ -16725,6 +16817,62 @@
       "mcp": {
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist; source_check switch, owner deferred consumer work after release"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/instance/{instanceId}/import-repair",
+      "method": "POST",
+      "path": "/api/v1/instance/{instanceId}/import-repair",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin PATCH /api/v1/instance/{instanceId}/interface/{interfaceId}",
+      "method": "PATCH",
+      "path": "/api/v1/instance/{instanceId}/interface/{interfaceId}",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; model is one of virtio, e1000, e1000e, rtl8139 and a Proxmox node answers 422 interface_model_not_supported_on_node"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist; model is one of virtio, e1000, e1000e, rtl8139 and a Proxmox node answers 422 interface_model_not_supported_on_node"
+      }
+    },
+    {
+      "id": "admin GET /api/v1/instance/{instanceId}/windows-settings",
+      "method": "GET",
+      "path": "/api/v1/instance/{instanceId}/windows-settings",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase"
+      }
+    },
+    {
+      "id": "admin PUT /api/v1/instance/{instanceId}/windows-settings",
+      "method": "PUT",
+      "path": "/api/v1/instance/{instanceId}/windows-settings",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       }
     },
     {
