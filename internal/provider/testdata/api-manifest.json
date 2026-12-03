@@ -5598,6 +5598,7 @@
       "method": "POST",
       "path": "/api/v1/mass-mail/{massMailId}/resume",
       "surface": "admin",
+      "contract_notes": "Refuses with 422 {success:false, reason:'client_mail_off', message} while the Client emails switch (mail.client_enabled) is off; nothing is changed. A queue whose rows were held back by the switch ends PAUSED (not completed) and is resumable once the switch is on; resume re-sends only rows not yet sent.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -5612,6 +5613,7 @@
       "method": "POST",
       "path": "/api/v1/mass-mail/{massMailId}/start",
       "surface": "admin",
+      "contract_notes": "Refuses with 422 {success:false, reason:'client_mail_off', message} while the Client emails switch (mail.client_enabled) is off; nothing is changed. A queue whose rows were held back by the switch ends PAUSED (not completed) and is resumable once the switch is on; resume re-sends only rows not yet sent.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -6822,7 +6824,7 @@
       "method": "GET",
       "path": "/api/v1/system/email-log",
       "surface": "admin",
-      "contract_notes": "Optional `status` filter (sent|failed). Every row carries `status` (sent for all rows written before the field existed) and `error` (null for sent rows; a cleaned one-line transport error for failed rows). A failed row has an empty `html_body` and may have an empty-string `user_id` (recipient is not a panel user). `mailer` is the mailer NAME only (never a configuration). MCP admin.system.email_log: add the optional `status` input and pass the new row fields through.",
+      "contract_notes": "Optional `status` filter (sent|failed|skipped). Every row carries `status` (sent for all rows written before the field existed; skipped for a client mail held back by the Client emails switch) and `error` (null for sent rows; a cleaned one-line transport error for failed rows; the switch reason for skipped rows). A skipped row has an empty `html_body`, like a failed one. A failed row has an empty `html_body` and may have an empty-string `user_id` (recipient is not a panel user). `mailer` is the mailer NAME only (never a configuration). MCP admin.system.email_log: accepts the optional `status` input (sent|failed|skipped) and passes the row fields through.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
