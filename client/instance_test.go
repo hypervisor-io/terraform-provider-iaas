@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -492,5 +493,126 @@ func TestCreateCSInstance_SendsIdempotencyKey(t *testing.T) {
 	}
 	if keys[3] != "caller-key-1" {
 		t.Fatalf("a caller key must be sent as given, got %q", keys[3])
+	}
+}
+
+// 3397 F2: a keyed create that times out is sent again with the SAME key, and the
+// panel (modelled here by a handler that creates once per key) makes one instance.
+func TestCreateCSInstance_TimeoutIsRetriedWithTheSameKeyAndCreatesOnce(t *testing.T) {
+	var mu sync.Mutex
+	creates := 0
+	seen := map[string]bool{}
+	var keys []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("Idempotency-Key")
+		mu.Lock()
+		keys = append(keys, key)
+		first := !seen[key]
+		if first {
+			seen[key] = true
+			creates++
+		}
+		mu.Unlock()
+		if first {
+			time.Sleep(300 * time.Millisecond) // the create committed, the answer comes after the client gave up
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"success":true,"instance":{"id":"i1"}}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL+"/api", "tok", 100*time.Millisecond, false)
+	c.retryBaseDelay = time.Millisecond
+	obj, err := c.CreateCSInstance(context.Background(), map[string]any{"location_id": "g1", "plan_id": "p1"})
+	if err != nil {
+		t.Fatalf("a timed-out keyed create must be retried: %v", err)
+	}
+	if obj["id"] != "i1" {
+		t.Fatalf("id = %v", obj["id"])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if creates != 1 {
+		t.Fatalf("one create expected, got %d (keys %q)", creates, keys)
+	}
+	if len(keys) < 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("the retry must reuse the key, got %q", keys)
+	}
+}
+
+// 3397 F2: a transport error WITHOUT a key is still returned at once (unchanged).
+func TestUnkeyedTransportErrorIsNotRetried(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		time.Sleep(300 * time.Millisecond)
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 50*time.Millisecond, false)
+	c.retryBaseDelay = time.Millisecond
+	if _, err := c.CreateVPC(context.Background(), map[string]any{"name": "x"}); err == nil {
+		t.Fatal("expected a timeout error")
+	}
+	if calls != 1 {
+		t.Fatalf("an unkeyed request must not be retried on a transport error, got %d calls", calls)
+	}
+}
+
+// 3397 F2: 409 idempotency_in_progress is waited out with the same key and the
+// replayed answer is returned; the wait is not limited by the busy attempt count.
+func TestCreateCSInstance_InProgress409IsWaitedOutThenReplayed(t *testing.T) {
+	var mu sync.Mutex
+	var keys []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		n := len(keys)
+		mu.Unlock()
+		if n <= 7 { // more than the busy attempts (5)
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"success":false,"reason":"idempotency_in_progress","message":"still running"}`))
+			return
+		}
+		w.Header().Set("Idempotent-Replayed", "true")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"success":true,"instance":{"id":"i1"}}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL+"/api", "tok", 5*time.Second, false)
+	c.busyDefaultWait = time.Millisecond
+	c.busyWaitCap = 2 * time.Millisecond
+	obj, err := c.CreateCSInstance(context.Background(), map[string]any{"location_id": "g1", "plan_id": "p1"})
+	if err != nil {
+		t.Fatalf("an in-progress 409 must be waited out: %v", err)
+	}
+	if obj["id"] != "i1" {
+		t.Fatalf("id = %v", obj["id"])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(keys) != 8 {
+		t.Fatalf("8 calls expected, got %d", len(keys))
+	}
+	for _, k := range keys {
+		if k == "" || k != keys[0] {
+			t.Fatalf("every call must carry the same key, got %q", keys)
+		}
+	}
+}
+
+// 3397 F2: the wait ends at inProgressTotalCap and the 409 reaches the caller.
+func TestCreateCSInstance_InProgress409GivesUpAtTheCap(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"success":false,"reason":"idempotency_in_progress","message":"still running"}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 5*time.Second, false)
+	c.busyDefaultWait = time.Millisecond
+	c.busyWaitCap = time.Millisecond
+	c.inProgressTotalCap = 20 * time.Millisecond
+	if _, err := c.CreateCSInstance(context.Background(), map[string]any{"location_id": "g1", "plan_id": "p1"}); err == nil {
+		t.Fatal("expected the 409 after the cap")
 	}
 }

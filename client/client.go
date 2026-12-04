@@ -34,8 +34,13 @@ const (
 	// that never replay a 429/5xx. They are the ONLY 409 reasons retried here:
 	// a real conflict (plan_in_use, load_balancer_destroy_failed,
 	// vpc_delete_incomplete, ...) is returned at once.
-	maxBusyAttempts     = 5                // 1 initial + up to 4 retries
-	defaultBusyWait     = 1 * time.Second  // when the header is absent or unparsable
+	maxBusyAttempts = 5               // 1 initial + up to 4 retries
+	defaultBusyWait = 1 * time.Second // when the header is absent or unparsable
+	// defaultInProgressTotalCap is the total wait for a 409 idempotency_in_progress: the Master's claim
+	// on a key lasts 180 s, so the wait outlasts it.
+	defaultInProgressTotalCap   = 200 * time.Second
+	ReasonIdempotencyInProgress = "idempotency_in_progress"
+
 	defaultBusyWaitCap  = 10 * time.Second // upper bound of ONE wait, whatever Retry-After says
 	defaultBusyTotalCap = 30 * time.Second // upper bound of all busy waits of one call
 )
@@ -80,6 +85,11 @@ type Client struct {
 	busyWaitCap     time.Duration
 	busyTotalCap    time.Duration
 	busyAttempts    int
+
+	// inProgressTotalCap bounds how long a keyed request waits for a first request
+	// with the same Idempotency-Key that is still running (409 idempotency_in_progress).
+	// The Master's claim lasts 180 s, so the default is a little longer.
+	inProgressTotalCap time.Duration
 }
 
 // WithBusyRetry sets the bounds of the busy-refusal retry (HTTP 409
@@ -133,6 +143,8 @@ func New(endpoint, token string, timeout time.Duration, insecure bool) *Client {
 		busyWaitCap:     defaultBusyWaitCap,
 		busyTotalCap:    defaultBusyTotalCap,
 		busyAttempts:    maxBusyAttempts,
+
+		inProgressTotalCap: defaultInProgressTotalCap,
 	}
 }
 
@@ -152,7 +164,10 @@ func New(endpoint, token string, timeout time.Duration, insecure bool) *Client {
 //   - Retries apply to HTTP 429 and 5xx responses only; all other status codes
 //     (including 401/403/404) are returned immediately without retry.
 //     Transport-level errors (e.g. connection refused, TLS failure) are also
-//     returned immediately without retry.
+//     returned immediately without retry, EXCEPT on a keyed request (an
+//     Idempotency-Key header is set): a timeout or reset is retried with the
+//     same key, and a 409 idempotency_in_progress is waited out (up to
+//     inProgressTotalCap, 200 s) and sent again with the same key.
 //   - Retried requests use exponential back-off + jitter, up to maxRetryAttempts
 //     total tries (1 initial + 3 retries).
 //   - The back-off sleep is cancellable via ctx.
@@ -169,9 +184,11 @@ func (c *Client) do(ctx context.Context, method, path string, body any) (*http.R
 // body-handling semantics are identical to do.
 //
 // This is the minimal seam the create path uses to attach an Idempotency-Key
-// header: the Master's idempotency.user middleware reads the "Idempotency-Key"
+// header: the Master's idempotency.strict middleware reads the "Idempotency-Key"
 // request header and replays the cached 2xx response for 24h, so a retried
-// create that reuses the same key is deduplicated server-side. Every extra
+// create that reuses the same key is deduplicated server-side (the record is
+// kept in the Master's cache only: a panel update or cache flush between the
+// first request and the retry drops it). Every extra
 // header is re-applied on each retry attempt (a fresh request is built per
 // attempt), so the idempotency key survives a 429/5xx retry.
 func (c *Client) doWithHeaders(ctx context.Context, method, path string, body any, extraHeaders map[string]string) (*http.Response, []byte, error) {
@@ -187,17 +204,33 @@ func (c *Client) doWithHeaders(ctx context.Context, method, path string, body an
 // When it gives up, the last 409 is returned unchanged, so the caller's error
 // carries the server's own message and reason.
 func (c *Client) doWithAttempts(ctx context.Context, method, path string, body any, extraHeaders map[string]string, attempts int) (*http.Response, []byte, error) {
-	var waited time.Duration
+	var waited, waitedInProgress time.Duration
+	keyed := extraHeaders["Idempotency-Key"] != ""
 	for busy := 1; ; busy++ {
 		resp, data, err := c.doAttempts(ctx, method, path, body, extraHeaders, attempts)
-		if err != nil || busy >= c.busyAttempts || !isBusyRefusal(resp.StatusCode, resp.Header, data) {
+		if err != nil {
 			return resp, data, err
 		}
-		wait := c.busyWait(resp.Header.Get("Retry-After"))
-		if waited+wait > c.busyTotalCap {
-			return resp, data, nil
+		var wait time.Duration
+		if keyed && isInProgressRefusal(resp.StatusCode, data) {
+			// A keyed request whose first attempt is still running on the Master: wait for it with the SAME key
+			// (the answer is then replayed) instead of failing and leaving a create nobody tracks. Bounded by
+			// the length of the Master's claim, not by busyAttempts.
+			wait = c.busyWait(resp.Header.Get("Retry-After"))
+			if waitedInProgress+wait > c.inProgressTotalCap {
+				return resp, data, nil
+			}
+			waitedInProgress += wait
+		} else {
+			if busy >= c.busyAttempts || !isBusyRefusal(resp.StatusCode, resp.Header, data) {
+				return resp, data, err
+			}
+			wait = c.busyWait(resp.Header.Get("Retry-After"))
+			if waited+wait > c.busyTotalCap {
+				return resp, data, nil
+			}
+			waited += wait
 		}
-		waited += wait
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
@@ -206,6 +239,18 @@ func (c *Client) doWithAttempts(ctx context.Context, method, path string, body a
 		case <-timer.C:
 		}
 	}
+}
+
+// isInProgressRefusal reports a 409 whose reason is idempotency_in_progress: the first request with this
+// Idempotency-Key is still running, so nothing new was started and the same key can simply be sent again.
+func isInProgressRefusal(status int, body []byte) bool {
+	if status != http.StatusConflict {
+		return false
+	}
+	var parsed struct {
+		Reason string `json:"reason"`
+	}
+	return json.Unmarshal(body, &parsed) == nil && parsed.Reason == ReasonIdempotencyInProgress
 }
 
 // isBusyRefusal reports whether the response is one of the two typed 409 busy
@@ -262,6 +307,7 @@ func (c *Client) doAttempts(ctx context.Context, method, path string, body any, 
 		}
 	}
 
+	var lastTransportErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		// If this is a retry, sleep with exponential back-off + jitter,
 		// but honour ctx cancellation.
@@ -312,12 +358,23 @@ func (c *Client) doAttempts(ctx context.Context, method, path string, body any, 
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
+			// A keyed request (Idempotency-Key set) is safe to send again: the Master replays the first answer
+			// or reports it still running. A timeout or a reset may mean the create committed, so repeat it with
+			// the SAME key; without a key a transport error is returned at once, as before.
+			if extraHeaders["Idempotency-Key"] != "" && ctx.Err() == nil && attempt < attempts-1 {
+				lastTransportErr = fmt.Errorf("executing request %s %s: %w", method, rawURL, err)
+				continue
+			}
 			return nil, nil, fmt.Errorf("executing request %s %s: %w", method, rawURL, err)
 		}
 
 		data, readErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if readErr != nil {
+			if extraHeaders["Idempotency-Key"] != "" && ctx.Err() == nil && attempt < attempts-1 {
+				lastTransportErr = fmt.Errorf("reading response body: %w", readErr)
+				continue
+			}
 			return nil, nil, fmt.Errorf("reading response body: %w", readErr)
 		}
 
@@ -337,5 +394,8 @@ func (c *Client) doAttempts(ctx context.Context, method, path string, body any, 
 	}
 
 	// Unreachable (loop always returns on last attempt), but satisfies compiler.
+	if lastTransportErr != nil {
+		return nil, nil, lastTransportErr
+	}
 	return nil, nil, fmt.Errorf("do: exhausted %d attempts for %s %s", attempts, method, rawURL)
 }

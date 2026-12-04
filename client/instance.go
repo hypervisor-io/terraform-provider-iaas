@@ -66,11 +66,15 @@ func (c *Client) ListCSInstances(ctx context.Context) ([]map[string]any, error) 
 // "instance". This call is synchronous and does NOT deploy an OS - call
 // DeployInstance next with the returned id.
 //
-// 3397-CREATE-IDEM: the create carries an Idempotency-Key (a fresh UUID per call,
-// re-sent unchanged on every transport retry of that call), so a retry after a
-// timeout or a 5xx is replayed by the Master's idempotency.strict middleware
-// instead of recording a second, separately billed instance. A 409
-// idempotency_in_progress means the first request is still running.
+// 3397-CREATE-IDEM: the create carries an Idempotency-Key (a fresh UUID per call).
+// The transport re-sends the SAME key when the call times out, the connection
+// breaks or the panel answers 429 or 5xx, and waits out 409 idempotency_in_progress
+// (the first request is still running), so a retry is replayed by the panel's
+// idempotency.strict middleware instead of recording a second, billed instance.
+// Limits: the panel keeps the record in its cache only (a panel update or cache
+// flush between the first request and the retry drops it), a refusal releases the
+// key, and a create that fails every retry can still leave an instance the state
+// does not know; the next apply uses a new key.
 func (c *Client) CreateCSInstance(ctx context.Context, body map[string]any) (map[string]any, error) {
 	return c.CreateCSInstanceWithKey(ctx, body, "")
 }
