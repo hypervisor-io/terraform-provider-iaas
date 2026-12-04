@@ -451,3 +451,46 @@ func TestInstanceDeleteFailure(t *testing.T) {
 		t.Fatalf("missing delete_error still fails: %v", e)
 	}
 }
+
+// 3397-CREATE-IDEM: CreateCSInstance carries an Idempotency-Key. A fresh key per
+// call, the same key on a transport retry of one call, and a caller key is kept.
+func TestCreateCSInstance_SendsIdempotencyKey(t *testing.T) {
+	var keys []string
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		if calls == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"success":false,"message":"slow down"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"success":true,"instance":{"id":"i1"}}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	body := map[string]any{"location_id": "g1", "plan_id": "p1"}
+
+	if _, err := c.CreateCSInstance(context.Background(), body); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("a retried attempt must reuse the same key, got %q", keys)
+	}
+
+	if _, err := c.CreateCSInstance(context.Background(), body); err != nil {
+		t.Fatal(err)
+	}
+	if keys[2] == "" || keys[2] == keys[0] {
+		t.Fatalf("a new create call must use a new key, got %q", keys)
+	}
+
+	if _, err := c.CreateCSInstanceWithKey(context.Background(), body, "caller-key-1"); err != nil {
+		t.Fatal(err)
+	}
+	if keys[3] != "caller-key-1" {
+		t.Fatalf("a caller key must be sent as given, got %q", keys[3])
+	}
+}

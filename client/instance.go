@@ -65,8 +65,26 @@ func (c *Client) ListCSInstances(ctx context.Context) ([]map[string]any, error) 
 // supplied body and returns the full instance object (with its id) under key
 // "instance". This call is synchronous and does NOT deploy an OS - call
 // DeployInstance next with the returned id.
+//
+// 3397-CREATE-IDEM: the create carries an Idempotency-Key (a fresh UUID per call,
+// re-sent unchanged on every transport retry of that call), so a retry after a
+// timeout or a 5xx is replayed by the Master's idempotency.strict middleware
+// instead of recording a second, separately billed instance. A 409
+// idempotency_in_progress means the first request is still running.
 func (c *Client) CreateCSInstance(ctx context.Context, body map[string]any) (map[string]any, error) {
-	return c.doItem(ctx, "POST", "/cloud-service/instances", body, "instance")
+	return c.CreateCSInstanceWithKey(ctx, body, "")
+}
+
+// CreateCSInstanceWithKey is CreateCSInstance with a caller-chosen
+// Idempotency-Key (a fresh UUID when idemKey is empty). A caller that retries the
+// whole call itself (an MCP tool call replayed by its client) passes the same key.
+func (c *Client) CreateCSInstanceWithKey(ctx context.Context, body map[string]any, idemKey string) (map[string]any, error) {
+	if idemKey == "" {
+		idemKey = newUUIDv4()
+	}
+	return c.doItemWithHeaders(ctx, "POST", "/cloud-service/instances", body, "instance", map[string]string{
+		"Idempotency-Key": idemKey,
+	})
 }
 
 // DeployInstance performs PHASE 2: it deploys the OS onto an already-created
