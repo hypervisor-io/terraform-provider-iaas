@@ -3695,7 +3695,8 @@
       "mcp": {
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
-      }
+      },
+      "contract_notes": "On a Proxmox guest the secondary interface works (3.3.9.8): the card is net2 on the bridge of the private subnet, a stopped guest gets it in its config. Answers: 409 with a typed reason (secondary_interface_pending_restart while a queued unplug is not finished, also for a second delete; net_slot_taken; secondary_card_unmetered; secondary_metering_unavailable; secondary_bridge_unusable; vm_not_owned; secondary_interface_exists; secondary_interface_changed when the interface row changed or was released while the attach was starting, nothing is plugged; bandwidth_metering_unavailable on a create when the node's traffic counters cannot be read), 503 secondary_interface_dispatch_unconfirmed. A refused create leaves no row and frees only the address it took. Replaces the 3.3.9.7 answer 409 secondary_interface_unsupported_on_proxmox, which no longer occurs."
     },
     {
       "id": "admin GET /api/v1/instance/{instanceId}/novnc",
@@ -3979,7 +3980,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted."
+      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. Also 409 bandwidth_metering_unavailable (same body) for a guest on a Proxmox node whose traffic counters cannot be read, so the card is never attached unmetered; nothing is created. New answer on that node type."
     },
     {
       "id": "admin POST /api/v1/instance/{instanceId}/vpc/ip",
@@ -11138,7 +11139,7 @@
         "status": "covered",
         "tool": "user.vpc.attach_instance"
       },
-      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted."
+      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. Also 409 bandwidth_metering_unavailable (same body) for a guest on a Proxmox node whose traffic counters cannot be read, so the card is never attached unmetered; nothing is created. New answer on that node type."
     },
     {
       "id": "user POST /api/instance/{user_instanceId}/vpc/ip/add",
