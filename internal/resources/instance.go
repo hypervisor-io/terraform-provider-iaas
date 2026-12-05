@@ -109,6 +109,9 @@ type instanceModel struct {
 	SSHKeys  types.List   `tfsdk:"ssh_keys"`
 	Timezone types.String `tfsdk:"timezone"`
 	Cloudcfg types.String `tfsdk:"cloudcfg"`
+	// Firmware is the optional BIOS or UEFI choice sent with the deploy. It is not
+	// read back (a later change on the panel is not drift here).
+	Firmware types.String `tfsdk:"firmware"`
 
 	// Metadata (mutable via PATCH; Computed because the server may auto-assign).
 	Hostname    types.String `tfsdk:"hostname"`
@@ -232,6 +235,17 @@ func (r *instanceResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 				Optional: true,
 				Description: "Optional timezone applied at deploy time (e.g. \"UTC\"). WRITE-ONLY: " +
 					"not returned by the API on read. Changing it forces a new resource.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"firmware": schema.StringAttribute{
+				Optional: true,
+				Description: "Optional firmware the instance starts with: \"bios\" or \"uefi\". When unset the " +
+					"instance starts with BIOS. An image whose boot_mode (the iaas_image attribute) cannot start the " +
+					"choice is refused by the API (422 firmware_unsupported_by_image). WRITE-ONLY: not returned " +
+					"by the API on read. Changing it forces a new resource.",
+				Validators: []validator.String{stringvalidator.OneOf("bios", "uefi")},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
@@ -460,6 +474,9 @@ func (r *instanceResource) Create(ctx context.Context, req resource.CreateReques
 	}
 	if !plan.Cloudcfg.IsNull() && !plan.Cloudcfg.IsUnknown() {
 		phase2["cloudcfg"] = plan.Cloudcfg.ValueString()
+	}
+	if !plan.Firmware.IsNull() && !plan.Firmware.IsUnknown() {
+		phase2["firmware"] = plan.Firmware.ValueString()
 	}
 
 	deployResp, err := r.client.DeployInstance(ctx, id, phase2)
@@ -775,6 +792,7 @@ func instanceStateFromAPI(obj map[string]any, prior instanceModel) instanceModel
 		SSHKeys:  prior.SSHKeys,
 		Timezone: prior.Timezone,
 		Cloudcfg: prior.Cloudcfg,
+		Firmware: prior.Firmware,
 
 		// Metadata.
 		Hostname:    stringFromAPI(obj, "hostname", prior.Hostname),

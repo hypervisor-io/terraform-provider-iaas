@@ -18,7 +18,7 @@ func imageSearchEnvelope() map[string]any {
 				"text": "Ubuntu",
 				"children": []any{
 					map[string]any{"id": "img-2204", "text": "Ubuntu 22.04", "distro": "ubuntu"},
-					map[string]any{"id": "img-2404", "text": "Ubuntu 24.04", "distro": "ubuntu"},
+					map[string]any{"id": "img-2404", "text": "Ubuntu 24.04", "distro": "ubuntu", "boot_mode": "uefi_bios"},
 				},
 			},
 			map[string]any{
@@ -56,6 +56,36 @@ data "iaas_image" "t" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("data.iaas_image.t", "id", "img-2404"),
 					resource.TestCheckResourceAttr("data.iaas_image.t", "distro", "ubuntu"),
+					resource.TestCheckResourceAttr("data.iaas_image.t", "boot_mode", "uefi_bios"),
+				),
+			},
+		},
+	})
+}
+
+// TestUnitImage_bootModeNullWhenUnknown - an image the platform has no boot mode for leaves the attribute null.
+func TestUnitImage_bootModeNullWhenUnknown(t *testing.T) {
+	ensureTFBinary(t)
+
+	srv := acctest.NewMockServer(t)
+	srv.Handle("GET", "/images/search", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, imageSearchEnvelope())
+	})
+
+	cfg := acctest.ProviderConfig(srv.Endpoint()) + `
+data "iaas_image" "t" {
+  name = "Ubuntu 22.04"
+}
+`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{
+				Config: cfg,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("data.iaas_image.t", "id", "img-2204"),
+					resource.TestCheckNoResourceAttr("data.iaas_image.t", "boot_mode"),
 				),
 			},
 		},

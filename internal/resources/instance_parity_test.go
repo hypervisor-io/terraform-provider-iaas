@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hypervisor-io/terraform-provider-iaas/client"
 )
@@ -150,5 +153,48 @@ func TestCloudCapacityDiagnosticIncludesReason(t *testing.T) {
 				t.Fatalf("diagnostic = %s", diagnostic.Detail())
 			}
 		})
+	}
+}
+
+// IMAGE-BOOT-MODE: firmware is a write-only deploy input like timezone: it rides the deploy body, is not read back
+// from SHOW, and an unknown value is refused at plan time.
+func TestInstanceFirmwareIsWriteOnlyAndValidated(t *testing.T) {
+	prior := instanceModel{Firmware: types.StringValue("uefi")}
+	state := instanceStateFromAPI(map[string]any{"id": "i1", "firmware": "bios"}, prior)
+	if state.Firmware.ValueString() != "uefi" {
+		t.Fatalf("firmware must be kept from the plan, got %q", state.Firmware.ValueString())
+	}
+	state = instanceStateFromAPI(map[string]any{"id": "i1"}, instanceModel{Firmware: types.StringNull()})
+	if !state.Firmware.IsNull() {
+		t.Fatalf("an unset firmware stays null, got %q", state.Firmware.ValueString())
+	}
+
+	var resp resource.SchemaResponse
+	(&instanceResource{}).Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	attr, ok := resp.Schema.Attributes["firmware"].(schema.StringAttribute)
+	if !ok {
+		t.Fatal("iaas_instance has no firmware attribute")
+	}
+	if !attr.Optional || attr.Computed || attr.Required {
+		t.Fatalf("firmware must be Optional only: %+v", attr)
+	}
+	if len(attr.PlanModifiers) == 0 {
+		t.Fatal("changing firmware must force a new instance (RequiresReplace)")
+	}
+	for _, v := range []string{"bios", "uefi"} {
+		var r validator.StringResponse
+		for _, val := range attr.Validators {
+			val.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue(v)}, &r)
+		}
+		if r.Diagnostics.HasError() {
+			t.Fatalf("%q must be accepted: %v", v, r.Diagnostics)
+		}
+	}
+	var bad validator.StringResponse
+	for _, val := range attr.Validators {
+		val.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue("coreboot")}, &bad)
+	}
+	if !bad.Diagnostics.HasError() {
+		t.Fatal("an unknown firmware must be refused at plan time")
 	}
 }
