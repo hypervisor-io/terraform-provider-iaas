@@ -7999,7 +7999,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted."
+      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. NODE-IP-340: 409 nat_gateway_helper_required (success:false, reason, message naming the node installer) when a Proxmox location has no node with the NAT helper; nothing is created or claimed. New answer: before, such a location got a shared gateway that sent traffic out with a node address."
     },
     {
       "id": "admin DELETE /api/v1/vpc/{vpcId}/nat-gateway/{natGatewayId}",
@@ -15066,7 +15066,7 @@
         "status": "covered",
         "tool": "user.nat_gateway.create"
       },
-      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. SEC-TENANT-5: a subnet_ids entry that is not a subnet of this VPC (another VPC, another account or unknown) is a 422 with errors.subnet_ids and nothing is created; an unknown id no longer answers errors.subnet_ids.N."
+      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. SEC-TENANT-5: a subnet_ids entry that is not a subnet of this VPC (another VPC, another account or unknown) is a 422 with errors.subnet_ids and nothing is created; an unknown id no longer answers errors.subnet_ids.N. NODE-IP-340: 409 nat_gateway_helper_required (success:false, reason, message 'NAT gateways are not available in this location yet.') when a Proxmox location cannot build a NAT gateway yet; nothing is created or claimed. New answer: before, a location with no capable node got a gateway that shared a node address; every gateway now has its own public address (gateway.mode is dedicated). Existing gateways keep mode shared until converted."
     },
     {
       "id": "user DELETE /api/vpc/{user_vpcId}/nat-gateway/{user_natGatewayId}",
