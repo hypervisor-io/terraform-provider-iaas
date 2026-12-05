@@ -12,8 +12,11 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hypervisor-io/terraform-provider-iaas/client"
 )
 
@@ -156,17 +159,19 @@ func TestCloudCapacityDiagnosticIncludesReason(t *testing.T) {
 	}
 }
 
-// IMAGE-BOOT-MODE: firmware is a write-only deploy input like timezone: it rides the deploy body, is not read back
-// from SHOW, and an unknown value is refused at plan time.
-func TestInstanceFirmwareIsWriteOnlyAndValidated(t *testing.T) {
-	prior := instanceModel{Firmware: types.StringValue("uefi")}
-	state := instanceStateFromAPI(map[string]any{"id": "i1", "firmware": "bios"}, prior)
+// IMAGE-BOOT-MODE: firmware is an optional, computed deploy input read back from SHOW; an unknown value is refused at plan time.
+func TestInstanceFirmwareIsReadBackAndValidated(t *testing.T) {
+	state := instanceStateFromAPI(map[string]any{"id": "i1", "firmware": "uefi"}, instanceModel{Firmware: types.StringNull()})
 	if state.Firmware.ValueString() != "uefi" {
-		t.Fatalf("firmware must be kept from the plan, got %q", state.Firmware.ValueString())
+		t.Fatalf("firmware must be read from SHOW (an imported or existing instance), got %q", state.Firmware.ValueString())
 	}
-	state = instanceStateFromAPI(map[string]any{"id": "i1"}, instanceModel{Firmware: types.StringNull()})
+	state = instanceStateFromAPI(map[string]any{"id": "i1"}, instanceModel{Firmware: types.StringValue("bios")})
+	if state.Firmware.ValueString() != "bios" {
+		t.Fatalf("without the key the prior value is kept, got %q", state.Firmware.ValueString())
+	}
+	state = instanceStateFromAPI(map[string]any{"id": "i1"}, instanceModel{Firmware: types.StringUnknown()})
 	if !state.Firmware.IsNull() {
-		t.Fatalf("an unset firmware stays null, got %q", state.Firmware.ValueString())
+		t.Fatalf("a computed firmware SHOW does not carry becomes null, never unknown, got %v", state.Firmware)
 	}
 
 	var resp resource.SchemaResponse
@@ -175,11 +180,34 @@ func TestInstanceFirmwareIsWriteOnlyAndValidated(t *testing.T) {
 	if !ok {
 		t.Fatal("iaas_instance has no firmware attribute")
 	}
-	if !attr.Optional || attr.Computed || attr.Required {
-		t.Fatalf("firmware must be Optional only: %+v", attr)
+	if !attr.Optional || !attr.Computed || attr.Required {
+		t.Fatalf("firmware must be Optional and Computed: %+v", attr)
 	}
-	if len(attr.PlanModifiers) == 0 {
-		t.Fatal("changing firmware must force a new instance (RequiresReplace)")
+	// Plan behaviour (REVIEW F5): the same value as the state is no replacement, a different one is.
+	obj := tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, map[string]tftypes.Value{})
+	replaces := func(state, plan types.String, creating bool) bool {
+		raw := obj
+		if creating {
+			raw = tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, nil)
+		}
+		for _, m := range attr.PlanModifiers {
+			r := planmodifier.StringResponse{PlanValue: plan}
+			m.PlanModifyString(context.Background(), planmodifier.StringRequest{StateValue: state, PlanValue: plan, ConfigValue: plan,
+				State: tfsdk.State{Raw: raw}, Plan: tfsdk.Plan{Raw: obj}}, &r)
+			if r.RequiresReplace {
+				return true
+			}
+		}
+		return false
+	}
+	if replaces(types.StringValue("bios"), types.StringValue("bios"), false) {
+		t.Fatal("adding firmware equal to the instance's own firmware must not replace the instance")
+	}
+	if replaces(types.StringNull(), types.StringValue("bios"), true) {
+		t.Fatal("a first value on create is not a replacement")
+	}
+	if !replaces(types.StringValue("bios"), types.StringValue("uefi"), false) {
+		t.Fatal("a different firmware must replace the instance")
 	}
 	for _, v := range []string{"bios", "uefi"} {
 		var r validator.StringResponse
