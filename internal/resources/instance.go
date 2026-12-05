@@ -110,7 +110,7 @@ type instanceModel struct {
 	Timezone types.String `tfsdk:"timezone"`
 	Cloudcfg types.String `tfsdk:"cloudcfg"`
 	// Firmware is the optional BIOS or UEFI choice sent with the deploy. Computed too: SHOW returns the
-	// instance's firmware, so it is read back and an unchanged value never replaces the instance.
+	// instance's firmware, so it is read back; a change is applied in place through Set Firmware.
 	Firmware types.String `tfsdk:"firmware"`
 
 	// Metadata (mutable via PATCH; Computed because the server may auto-assign).
@@ -246,21 +246,12 @@ func (r *instanceResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 					"instance starts with BIOS (or keeps the firmware it has) and the attribute reports it. An image whose boot_mode (the " +
 					"iaas_image attribute) cannot start the choice is refused by the API (422 " +
 					"firmware_unsupported_by_image). It is read back from the API, so setting it to the value " +
-					"the instance already has (for example after an import) is no change. Changing it to a " +
-					"different value forces a new resource (the new firmware is chosen when the image is " +
-					"written); to switch a running instance in place use the panel or the Set Firmware API.",
+					"the instance already has (for example after an import) is no change. Changing it updates the instance " +
+					"in place through the Set Firmware API (it takes effect at the next stop and start, or on Proxmox at the " +
+					"next deploy or rebuild); a change made in the panel shows as an in-place update, never a replacement.",
 				Validators: []validator.String{stringvalidator.OneOf("bios", "uefi")},
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
-					stringplanmodifier.RequiresReplaceIf(
-						func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-							resp.RequiresReplace = !req.StateValue.IsNull() && !req.StateValue.IsUnknown() &&
-								!req.PlanValue.IsNull() && !req.PlanValue.IsUnknown() &&
-								req.StateValue.ValueString() != req.PlanValue.ValueString()
-						},
-						"Replaces the instance only when the firmware differs from the one the instance has.",
-						"Replaces the instance only when the firmware differs from the one the instance has.",
-					),
 				},
 			},
 			"cloudcfg": schema.StringAttribute{
@@ -672,6 +663,11 @@ func (r *instanceResource) Update(ctx context.Context, req resource.UpdateReques
 		}
 	}
 
+	if err := r.applyInstanceFirmware(ctx, state.ID.ValueString(), plan.Firmware, state.Firmware); err != nil {
+		resp.Diagnostics.Append(diagFromErr("Error setting instance firmware", err))
+		return
+	}
+
 	if !plan.Tags.IsUnknown() && !plan.Tags.IsNull() && !plan.Tags.Equal(state.Tags) {
 		if err := r.applyInstanceTags(ctx, state.ID.ValueString(), plan.Tags.ValueString()); err != nil {
 			resp.Diagnostics.Append(diagFromErr("Error setting instance tags", err))
@@ -837,6 +833,15 @@ func instanceStateFromAPI(obj map[string]any, prior instanceModel) instanceModel
 
 		Timeouts: prior.Timeouts,
 	}
+}
+
+// applyInstanceFirmware sets the firmware in place when the plan names one that differs from the state
+// (an unset or unknown plan value is never sent).
+func (r *instanceResource) applyInstanceFirmware(ctx context.Context, id string, plan, state types.String) error {
+	if plan.IsUnknown() || plan.IsNull() || plan.ValueString() == "" || plan.Equal(state) {
+		return nil
+	}
+	return r.client.SetInstanceFirmware(ctx, id, plan.ValueString())
 }
 
 // instanceFirmwareFromAPI reads the instance firmware from SHOW (bios or uefi). When SHOW does not carry it the prior value is kept,

@@ -183,7 +183,7 @@ func TestInstanceFirmwareIsReadBackAndValidated(t *testing.T) {
 	if !attr.Optional || !attr.Computed || attr.Required {
 		t.Fatalf("firmware must be Optional and Computed: %+v", attr)
 	}
-	// Plan behaviour (REVIEW F5): the same value as the state is no replacement, a different one is.
+	// Plan behaviour (R2-1): no firmware change ever replaces the instance; it is applied in place by Update.
 	obj := tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, map[string]tftypes.Value{})
 	replaces := func(state, plan types.String, creating bool) bool {
 		raw := obj
@@ -206,8 +206,8 @@ func TestInstanceFirmwareIsReadBackAndValidated(t *testing.T) {
 	if replaces(types.StringNull(), types.StringValue("bios"), true) {
 		t.Fatal("a first value on create is not a replacement")
 	}
-	if !replaces(types.StringValue("bios"), types.StringValue("uefi"), false) {
-		t.Fatal("a different firmware must replace the instance")
+	if replaces(types.StringValue("uefi"), types.StringValue("bios"), false) {
+		t.Fatal("a firmware change (or drift from a panel change) must update in place, never replace the instance")
 	}
 	for _, v := range []string{"bios", "uefi"} {
 		var r validator.StringResponse
@@ -224,5 +224,36 @@ func TestInstanceFirmwareIsReadBackAndValidated(t *testing.T) {
 	}
 	if !bad.Diagnostics.HasError() {
 		t.Fatal("an unknown firmware must be refused at plan time")
+	}
+}
+
+// R2-1: a firmware that differs from the state is sent through Set Firmware; an unchanged, unset or unknown one is not.
+func TestInstanceFirmwareIsAppliedInPlace(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"success":true,"message":"Firmware set to bios."}`))
+	}))
+	defer srv.Close()
+	r := &instanceResource{client: client.New(srv.URL+"/api", "tok", 10*time.Second, false)}
+	ctx := context.Background()
+	for _, c := range []struct{ plan, state types.String }{
+		{types.StringValue("bios"), types.StringValue("bios")},
+		{types.StringNull(), types.StringValue("uefi")},
+		{types.StringUnknown(), types.StringValue("uefi")},
+	} {
+		if err := r.applyInstanceFirmware(ctx, "i1", c.plan, c.state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(paths) != 0 {
+		t.Fatalf("nothing must be sent for an unchanged, unset or unknown firmware: %v", paths)
+	}
+	if err := r.applyInstanceFirmware(ctx, "i1", types.StringValue("bios"), types.StringValue("uefi")); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(paths, []string{"POST /api/instance/i1/firmware/bios"}) {
+		t.Fatalf("paths = %v", paths)
 	}
 }

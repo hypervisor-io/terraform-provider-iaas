@@ -143,6 +143,19 @@ func (c *Client) RescueInstance(ctx context.Context, id string, enable bool) (ma
 	return c.doItem(ctx, "POST", "/instance/"+url.PathEscape(id)+"/rescue", body, "")
 }
 
+// SetInstanceFirmware sets the stored firmware of an instance (POST /instance/{id}/firmware/{firmware}, firmware
+// bios or uefi). The change is synchronous in the panel's data and takes effect at the next stop and start (KVM) or
+// the next deploy or rebuild (Proxmox). A refusal (invalid firmware, unsupported by the host) is an *APIError.
+func (c *Client) SetInstanceFirmware(ctx context.Context, id, firmware string) error {
+	if id == "" {
+		return fmt.Errorf("SetInstanceFirmware: empty id")
+	}
+	if firmware != "bios" && firmware != "uefi" {
+		return fmt.Errorf("SetInstanceFirmware: firmware must be bios or uefi, got %q", firmware)
+	}
+	return c.doVoid(ctx, "POST", "/instance/"+url.PathEscape(id)+"/firmware/"+url.PathEscape(firmware), nil)
+}
+
 // DeleteCSInstance enqueues deletion of an instance. The DELETE is asynchronous
 // (the slave finalizes and the row soft-deletes later), so the resource converges
 // by polling GetInstance until IsNotFound. A failure (e.g. protection_enabled) is
