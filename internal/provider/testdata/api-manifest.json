@@ -7999,7 +7999,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted."
+      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. NODE-IP-340: 409 nat_gateway_helper_required (success:false, reason, message naming the cause and the fix) when a Proxmox location cannot build a NAT gateway, and 409 no_public_ip_available when its pool has no free public address; nothing is created or claimed. New answer: before, such a location got a shared gateway that sent traffic out with a node address."
     },
     {
       "id": "admin DELETE /api/v1/vpc/{vpcId}/nat-gateway/{natGatewayId}",
@@ -8013,7 +8013,8 @@
       "mcp": {
         "status": "excluded",
         "reason": "destructive/irreversible admin op excluded from the MCP server's safe allowlist"
-      }
+      },
+      "contract_notes": "NODE-IP-340: 409 nat_gateway_busy (success:false, reason, message) when the gateway is being switched to its own public address right now; nothing is changed, repeat the delete in a minute. New answer: before, the delete was accepted."
     },
     {
       "id": "admin PATCH /api/v1/vpc/{vpcId}/nat-gateway/{natGatewayId}",
@@ -15066,7 +15067,7 @@
         "status": "covered",
         "tool": "user.nat_gateway.create"
       },
-      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. SEC-TENANT-5: a subnet_ids entry that is not a subnet of this VPC (another VPC, another account or unknown) is a 422 with errors.subnet_ids and nothing is created; an unknown id no longer answers errors.subnet_ids.N."
+      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. SEC-TENANT-5: a subnet_ids entry that is not a subnet of this VPC (another VPC, another account or unknown) is a 422 with errors.subnet_ids and nothing is created; an unknown id no longer answers errors.subnet_ids.N. NODE-IP-340: 409 nat_gateway_helper_required (success:false, reason, message 'NAT gateways are not available in this location yet.') when a Proxmox location cannot build a NAT gateway yet, and 409 no_public_ip_available (message 'No public address is available for a NAT gateway in this location right now.') when its pool has no free public address; nothing is created or claimed. New answer: before, a location with no capable node got a gateway that shared a node address; every gateway now has its own public address (gateway.mode is dedicated). Existing gateways keep mode shared until converted."
     },
     {
       "id": "user DELETE /api/vpc/{user_vpcId}/nat-gateway/{user_natGatewayId}",
@@ -15080,7 +15081,8 @@
       "mcp": {
         "status": "covered",
         "tool": "user.nat_gateway.delete"
-      }
+      },
+      "contract_notes": "NODE-IP-340: 409 nat_gateway_busy (success:false, reason, message) when the gateway is being switched to its own public address right now; nothing is changed, repeat the delete in a minute. New answer: before, the delete was accepted."
     },
     {
       "id": "user GET /api/vpc/{user_vpcId}/nat-gateway/{user_natGatewayId}",
