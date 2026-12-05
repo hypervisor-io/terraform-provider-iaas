@@ -297,5 +297,6 @@ func (p *IaasProvider) DataSources(_ context.Context) []func() datasource.DataSo
 		datasources.NewSandboxVolumesDataSource,
 		datasources.NewWebhookEventKindsDataSource,
 		datasources.NewPlatformVersionDataSource,
+		datasources.NewBillingAccountDataSource,
 	}
 }
