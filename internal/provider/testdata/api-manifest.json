@@ -15976,7 +15976,7 @@
       "method": "GET",
       "path": "/api/billing/account",
       "surface": "user",
-      "contract_notes": "Response gains held_credit (credits, number): money the account holds that is applied to its invoices after tax (money received above an invoice, the paid part of a credit note kept as credit). It is not part of credit_balance. The OpenTofu data source exposes it as held_credit and the MCP tool description names it.",
+      "contract_notes": "Response gains held_credit (credits, number): money the account holds that is applied to its invoices after tax (money received above an invoice, the paid part of a credit note kept as credit). It is not part of credit_balance. The OpenTofu data source exposes it as held_credit and the MCP tool description names it. Phase 3: a postpaid account also gets a dunning object (overdue_invoices, overdue_since, new_services_paused, suspension overdue_invoice|credit_limit|null, limit_percent, alert_percents, termination_date); null for a prepaid account. The data source exposes overdue_invoices, new_services_paused, suspension, limit_percent and termination_date, and the MCP tool description names the object. A billed create of an account past a due date is refused 422 reason account_overdue; at the credit limit 422 reason credit_limit_reached (insufficient_credit stays for prepaid accounts).",
       "opentofu": {
         "status": "covered",
         "type": "iaas_billing_account"
