@@ -15694,6 +15694,7 @@
       "method": "GET",
       "path": "/api/webhook-subscription/{user_webhookSubscriptionId}/deliveries",
       "surface": "user",
+      "contract_notes": "Behaviour (no field changed): deliveries of invoice.* and billing.* events are omitted for a team member without billing.view.",
       "opentofu": {
         "status": "excluded",
         "reason": "outbound event-webhook subscription (account notification plumbing, not declarative infrastructure); candidate for a later phase"
