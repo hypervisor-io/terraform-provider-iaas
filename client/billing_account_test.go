@@ -43,3 +43,19 @@ func TestBillingReads(t *testing.T) {
 		t.Fatalf("query: %s", paths[2])
 	}
 }
+
+func TestListPaymentMethods(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/billing/payment-methods" {
+			w.WriteHeader(404)
+			return
+		}
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"m1","last4":"4242","is_default":true}]}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 0, false)
+	l, err := c.ListPaymentMethods(context.Background())
+	if err != nil || len(l) != 1 || l[0]["last4"] != "4242" {
+		t.Fatalf("list: %v %v", l, err)
+	}
+}
