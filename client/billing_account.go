@@ -40,3 +40,11 @@ func (c *Client) ListInvoices(ctx context.Context, status, source string) ([]map
 func (c *Client) GetInvoice(ctx context.Context, id string) (map[string]any, error) {
 	return c.doItem(ctx, "GET", "/invoices/"+url.PathEscape(id), nil, "data")
 }
+
+// ListPaymentMethods lists the saved payment methods of the account (brand,
+// last4, expiry, status, default flag; never a token). Backs the MCP tool
+// user.billing.payment_methods; the provider has no resource for it, because a
+// method is saved in a browser with the customer's consent.
+func (c *Client) ListPaymentMethods(ctx context.Context) ([]map[string]any, error) {
+	return c.doList(ctx, "GET", "/billing/payment-methods", nil)
+}
