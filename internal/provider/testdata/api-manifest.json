@@ -16047,7 +16047,7 @@
       "method": "POST",
       "path": "/api/invoices/{user_invoiceId}/pay",
       "surface": "user",
-      "contract_notes": "Charges the default saved method for the open amount of the invoice. 200 status succeeded, 202 submitted (result by webhook), 422 payment_declined or not_payable, 409 authentication_required, payment_method_required, payment_attempt_live or charge_not_possible, 503 charge_unresolved.",
+      "contract_notes": "Charges the default saved method for the open amount of the invoice. 200 status succeeded, 202 submitted (result by webhook), 422 payment_declined or not_payable, 409 authentication_required, payment_method_required, payment_attempt_live, charge_in_progress (an earlier saved-card charge of the invoice is not resolved yet) or charge_not_possible, 503 charge_unresolved.",
       "opentofu": {
         "status": "excluded",
         "reason": "an action that moves money, not a resource"
