@@ -123,8 +123,9 @@ func (r *natGatewayResource) Schema(ctx context.Context, _ resource.SchemaReques
 					"to true. Updatable in place (enable/disable). Note: the server may set this to " +
 					"false out of band if the gateway is suspended for bandwidth overage, which would " +
 					"surface as drift. Re-applying with nat_enabled = true while the gateway is " +
-					"bandwidth-suspended will fail with a clear server message - resolve the bandwidth " +
-					"issue first, then re-enable. Modelled Optional+Computed so an omitted value " +
+					"bandwidth-suspended, or switched off because of the account's billing status, fails " +
+					"with HTTP 409 (reason bandwidth_suspended or billing_suspended) - resolve the " +
+					"cause first, then re-enable. Modelled Optional+Computed so an omitted value " +
 					"round-trips against the server default.",
 			},
 			"subnet_ids": schema.SetAttribute{

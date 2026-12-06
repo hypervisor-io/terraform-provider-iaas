@@ -15140,7 +15140,8 @@
       "mcp": {
         "status": "covered",
         "tool": "user.nat_gateway.enable"
-      }
+      },
+      "contract_notes": "REVIEW-P1 R8: a gateway switched off for the account billing status, or held for bandwidth overage, is refused with HTTP 409 and reason billing_suspended or bandwidth_suspended (it was a 200 with success false). The provider and the MCP server surface it as an error."
     },
     {
       "id": "user POST /api/vpc/{user_vpcId}/nat-gateway/{user_natGatewayId}/subnet",
@@ -15971,6 +15972,77 @@
       "mcp": {
         "status": "covered",
         "tool": "user.microvm.snapshot_list"
+      }
+    },
+    {
+      "id": "user GET /api/billing/account",
+      "method": "GET",
+      "path": "/api/billing/account",
+      "surface": "user",
+      "contract_notes": "Response gains held_credit (credits, number): money the account holds that is applied to its invoices after tax (money received above an invoice, the paid part of a credit note kept as credit). It is not part of credit_balance. The OpenTofu data source exposes it as held_credit and the MCP tool description names it.",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_billing_account"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.billing.account"
+      }
+    },
+    {
+      "id": "user GET /api/billing/usage/current",
+      "method": "GET",
+      "path": "/api/billing/usage/current",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "live usage read of the open billing period; not declarative IaC"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.billing.usage"
+      }
+    },
+    {
+      "id": "user GET /api/invoices",
+      "method": "GET",
+      "path": "/api/invoices",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "billing documents, not infrastructure state"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.billing.invoice_list"
+      }
+    },
+    {
+      "id": "user GET /api/invoices/{user_invoiceId}",
+      "method": "GET",
+      "path": "/api/invoices/{user_invoiceId}",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "billing documents, not infrastructure state"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.billing.invoice_get"
+      }
+    },
+    {
+      "id": "user GET /api/invoices/{user_invoiceId}/pdf",
+      "method": "GET",
+      "path": "/api/invoices/{user_invoiceId}/pdf",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "billing documents, not infrastructure state"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "binary download (PDF), not a JSON tool response"
       }
     },
     {
