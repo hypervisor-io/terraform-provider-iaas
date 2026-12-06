@@ -43,6 +43,11 @@ type billingAccountModel struct {
 	OpenInvoices         types.Int64   `tfsdk:"open_invoices"`
 	OpenInvoicesDueMinor types.Int64   `tfsdk:"open_invoices_due_minor"`
 	NextInvoiceDate      types.String  `tfsdk:"next_invoice_date"`
+	OverdueInvoices      types.Int64   `tfsdk:"overdue_invoices"`
+	NewServicesPaused    types.Bool    `tfsdk:"new_services_paused"`
+	Suspension           types.String  `tfsdk:"suspension"`
+	LimitPercent         types.Float64 `tfsdk:"limit_percent"`
+	TerminationDate      types.String  `tfsdk:"termination_date"`
 }
 
 func (d *billingAccountDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -84,6 +89,11 @@ func (d *billingAccountDataSource) Schema(_ context.Context, _ datasource.Schema
 			"open_invoices":           schema.Int64Attribute{Computed: true, Description: "Number of invoices that are not fully paid."},
 			"open_invoices_due_minor": schema.Int64Attribute{Computed: true, Description: "Total still owed on open invoices, in minor units of the invoice currency."},
 			"next_invoice_date":       schema.StringAttribute{Computed: true, Description: "Date of the next monthly invoice (`YYYY-MM-DD`). Null for a prepaid account."},
+			"overdue_invoices":        schema.Int64Attribute{Computed: true, Description: "Number of invoices past their due date. Null for a prepaid account."},
+			"new_services_paused":     schema.BoolAttribute{Computed: true, Description: "True while an overdue invoice keeps the account from creating new billed services. Null for a prepaid account."},
+			"suspension":              schema.StringAttribute{Computed: true, Description: "Why the services of the account are suspended: `overdue_invoice` or `credit_limit`. Null when they are not."},
+			"limit_percent":           schema.Float64Attribute{Computed: true, Description: "Share of the credit limit in use, in percent. Null for a prepaid account."},
+			"termination_date":        schema.StringAttribute{Computed: true, Description: "Date (`YYYY-MM-DD`) on which an approved termination deletes the services unless the overdue invoices are paid. Null when none is scheduled."},
 		},
 	}
 }
@@ -111,6 +121,7 @@ func (d *billingAccountDataSource) Read(ctx context.Context, _ datasource.ReadRe
 		return
 	}
 
+	dunning, _ := payload["dunning"].(map[string]any)
 	state := billingAccountModel{
 		ID:                   types.StringValue("billing"),
 		Mode:                 types.StringValue(strField(payload, "mode")),
@@ -125,6 +136,15 @@ func (d *billingAccountDataSource) Read(ctx context.Context, _ datasource.ReadRe
 		OpenInvoices:         types.Int64Value(int64Field(payload, "open_invoices")),
 		OpenInvoicesDueMinor: types.Int64Value(int64Field(payload, "open_invoices_due_minor")),
 		NextInvoiceDate:      nullableString(payload["next_invoice_date"]),
+		OverdueInvoices:      types.Int64Null(),
+		NewServicesPaused:    types.BoolNull(),
+		Suspension:           nullableString(dunning["suspension"]),
+		LimitPercent:         nullableFloat(dunning, "limit_percent"),
+		TerminationDate:      nullableString(dunning["termination_date"]),
+	}
+	if dunning != nil {
+		state.OverdueInvoices = types.Int64Value(int64Field(dunning, "overdue_invoices"))
+		state.NewServicesPaused = types.BoolValue(boolField(dunning, "new_services_paused"))
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }

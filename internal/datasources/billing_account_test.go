@@ -18,7 +18,7 @@ func TestUnitBillingAccount_postpaid(t *testing.T) {
 	srv := acctest.NewMockServer(t)
 	srv.Handle("GET", "/billing/account", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"success":true,"data":{"mode":"postpaid","channel":"panel","currency":"USD","credit_balance":-120.5,"held_credit":2.5,"credit_limit":500,"exposure":120.5,"headroom":379.5,"state":"good","open_invoices":1,"open_invoices_due_minor":1200,"next_invoice_date":"2027-01-01"}}`))
+		_, _ = w.Write([]byte(`{"success":true,"data":{"mode":"postpaid","channel":"panel","currency":"USD","credit_balance":-120.5,"held_credit":2.5,"credit_limit":500,"exposure":120.5,"headroom":379.5,"state":"good","open_invoices":1,"open_invoices_due_minor":1200,"next_invoice_date":"2027-01-01","dunning":{"overdue_invoices":2,"new_services_paused":true,"suspension":"overdue_invoice","limit_percent":24.1,"termination_date":null}}}`))
 	})
 
 	cfg := acctest.ProviderConfig(srv.Endpoint()) + `
@@ -41,6 +41,9 @@ data "iaas_billing_account" "current" {}
 				resource.TestCheckResourceAttr("data.iaas_billing_account.current", "open_invoices", "1"),
 				resource.TestCheckResourceAttr("data.iaas_billing_account.current", "open_invoices_due_minor", "1200"),
 				resource.TestCheckResourceAttr("data.iaas_billing_account.current", "held_credit", "2.5"),
+				resource.TestCheckResourceAttr("data.iaas_billing_account.current", "overdue_invoices", "2"),
+				resource.TestCheckResourceAttr("data.iaas_billing_account.current", "new_services_paused", "true"),
+				resource.TestCheckResourceAttr("data.iaas_billing_account.current", "suspension", "overdue_invoice"),
 				resource.TestCheckResourceAttr("data.iaas_billing_account.current", "next_invoice_date", "2027-01-01"),
 			),
 		}},
