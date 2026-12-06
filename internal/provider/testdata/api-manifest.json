@@ -6,7 +6,7 @@
     "admin": "ApiAuthentication"
   },
   "admin_token_role_contract": {
-    "note": "Cross-cutting auth refusals, not per-endpoint fields. Admin surface: an admin API token acts with the CURRENT role of its owner, judged per request with the permission the matching admin panel route needs (App\\Support\\AdminApiPermissions); a token whose owner has no role keeps full access, and a route with no rule is for that full-access token only. A token whose role lacks the permission gets HTTP 403 {success:false, message, reason:permission_denied}. User surface: an admin impersonation token (kind=impersonation) cannot create or change API tokens, keys, password, second factor, profile, team access, SSH keys, webhook subscriptions, notification channels or repository connectors: HTTP 403 {success:false, message, reason:impersonation_not_permitted}.",
+    "note": "Cross-cutting auth refusals, not per-endpoint fields. Admin surface: an admin API token acts with the CURRENT role of its owner, judged per request with the permission the matching admin panel route needs (App\\Support\\AdminApiPermissions); a token whose owner has no role keeps full access, and a route with no rule is for that full-access token only. A token whose role lacks the permission gets HTTP 403 {success:false, message, reason:permission_denied}. User surface: an admin impersonation token (kind=impersonation) cannot create or change API tokens, keys, password, second factor, profile, team access, SSH keys, webhook subscriptions, notification channels, repository connectors, or charge, re-default or remove a saved payment method: HTTP 403 {success:false, message, reason:impersonation_not_permitted}.",
     "surfaces": [
       "admin",
       "user"
@@ -8793,6 +8793,36 @@
       }
     },
     {
+      "id": "billing POST /api/v1/billing/users",
+      "method": "POST",
+      "path": "/api/v1/billing/users",
+      "surface": "billing",
+      "contract_notes": "Request gains external_client_id (string, optional): the id of the client on the external billing platform, sent by the shipped modules so the operator can map the account.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      }
+    },
+    {
+      "id": "billing POST /api/v1/billing/users/{external_user_id}/add/credit",
+      "method": "POST",
+      "path": "/api/v1/billing/users/{external_user_id}/add/credit",
+      "surface": "billing",
+      "contract_notes": "An account billed through an external billing platform refuses panel credit: 422 reason external_account_no_credit.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      }
+    },
+    {
       "id": "user POST /api/ai/conversation",
       "method": "POST",
       "path": "/api/ai/conversation",
@@ -15605,6 +15635,7 @@
       "method": "GET",
       "path": "/api/webhook-event-kinds",
       "surface": "user",
+      "contract_notes": "Behaviour (no field changed): the list omits invoice.* and billing.* kinds for a team member without billing.view.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_webhook_event_kinds"
@@ -16024,7 +16055,7 @@
       "method": "GET",
       "path": "/api/billing/account",
       "surface": "user",
-      "contract_notes": "Response gains held_credit (credits, number): money the account holds that is applied to its invoices after tax (money received above an invoice, the paid part of a credit note kept as credit). It is not part of credit_balance. The OpenTofu data source exposes it as held_credit and the MCP tool description names it. Phase 3: a postpaid account also gets a dunning object (overdue_invoices, overdue_since, new_services_paused, suspension overdue_invoice|credit_limit|null, limit_percent, alert_percents, termination_date); null for a prepaid account. The data source exposes overdue_invoices, new_services_paused, suspension, limit_percent and termination_date, and the MCP tool description names the object. A billed create of an account past a due date is refused 422 reason account_overdue; at the credit limit 422 reason credit_limit_reached (insufficient_credit stays for prepaid accounts).",
+      "contract_notes": "Response gains held_credit (credits, number): money the account holds that is applied to its invoices after tax (money received above an invoice, the paid part of a credit note kept as credit). It is not part of credit_balance. The OpenTofu data source exposes it as held_credit and the MCP tool description names it. Phase 3: a postpaid account also gets a dunning object (overdue_invoices, overdue_since, new_services_paused, suspension overdue_invoice|credit_limit|null, limit_percent, alert_percents, termination_date); null for a prepaid account. The data source exposes overdue_invoices, new_services_paused, suspension, limit_percent and termination_date, and the MCP tool description names the object. `channel` is `panel` or `external` (an account billed through an external platform; its invoices carry billed_externally). A billed create of an account past a due date is refused 422 reason account_overdue; at the credit limit 422 reason credit_limit_reached (insufficient_credit stays for prepaid accounts).",
       "opentofu": {
         "status": "covered",
         "type": "iaas_billing_account"

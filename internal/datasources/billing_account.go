@@ -63,7 +63,7 @@ func (d *billingAccountDataSource) Schema(_ context.Context, _ datasource.Schema
 		Attributes: map[string]schema.Attribute{
 			"id":       schema.StringAttribute{Computed: true, Description: "Always `billing`."},
 			"mode":     schema.StringAttribute{Computed: true, Description: "`prepaid` or `postpaid`."},
-			"channel":  schema.StringAttribute{Computed: true, Description: "Where invoices are issued and collected (`panel`)."},
+			"channel":  schema.StringAttribute{Computed: true, Description: "Where invoices are issued and collected: `panel` (this platform) or `external` (an external billing system)."},
 			"currency": schema.StringAttribute{Computed: true, Description: "Currency code of the account's invoices, or null when none is set."},
 			"credit_balance": schema.Float64Attribute{
 				Computed:    true,
