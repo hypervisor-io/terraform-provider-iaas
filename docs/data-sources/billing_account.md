@@ -30,6 +30,11 @@ check "billing_headroom" {
 ### Read-Only
 
 - `channel` (String) Where invoices are issued and collected (`panel`).
+- `limit_percent` (Number) Share of the credit limit in use, in percent. Null for a prepaid account.
+- `new_services_paused` (Boolean) True while an overdue invoice keeps the account from creating new billed services. Null for a prepaid account.
+- `overdue_invoices` (Number) Number of invoices past their due date. Null for a prepaid account.
+- `suspension` (String) Why the services of the account are suspended: `overdue_invoice` or `credit_limit`. Null when they are not.
+- `termination_date` (String) Date (`YYYY-MM-DD`) on which an approved termination deletes the services unless the overdue invoices are paid. Null when none is scheduled.
 - `held_credit` (Number) Credits the account holds that are applied to its invoices after tax (money received above an invoice or kept from a credit note). Not part of `credit_balance`.
 - `credit_balance` (Number) Current balance in credits. Negative for a postpaid account that has used more than it has paid.
 - `credit_limit` (Number) Credits a postpaid account may owe. Null for a prepaid account.
