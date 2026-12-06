@@ -16005,6 +16005,7 @@
       "method": "GET",
       "path": "/api/invoices",
       "surface": "user",
+      "contract_notes": "Response gains billed_externally (bool), external_number, external_url, external_status (string or null): an invoice that an external billing platform numbers, mails and collects. Such an invoice has no panel payment route; pay it on the platform. The MCP tool descriptions name the fields.",
       "opentofu": {
         "status": "excluded",
         "reason": "billing documents, not infrastructure state"
@@ -16019,6 +16020,7 @@
       "method": "GET",
       "path": "/api/invoices/{user_invoiceId}",
       "surface": "user",
+      "contract_notes": "Response gains billed_externally (bool), external_number, external_url, external_status (string or null): an invoice that an external billing platform numbers, mails and collects. Such an invoice has no panel payment route; pay it on the platform. The MCP tool descriptions name the fields.",
       "opentofu": {
         "status": "excluded",
         "reason": "billing documents, not infrastructure state"
