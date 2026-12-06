@@ -15574,6 +15574,7 @@
       "method": "DELETE",
       "path": "/api/webhook-subscription/{user_webhookSubscriptionId}",
       "surface": "user",
+      "contract_notes": "A member without billing.view cannot delete a subscription that carries invoice.*, billing.* or the wildcard; the call answers 403 reason billing_permission_required.",
       "opentofu": {
         "status": "excluded",
         "reason": "outbound event-webhook subscription (account notification plumbing, not declarative infrastructure); candidate for a later phase"
