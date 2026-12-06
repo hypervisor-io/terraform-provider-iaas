@@ -30,6 +30,7 @@ check "billing_headroom" {
 ### Read-Only
 
 - `channel` (String) Where invoices are issued and collected (`panel`).
+- `held_credit` (Number) Credits the account holds that are applied to its invoices after tax (money received above an invoice or kept from a credit note). Not part of `credit_balance`.
 - `credit_balance` (Number) Current balance in credits. Negative for a postpaid account that has used more than it has paid.
 - `credit_limit` (Number) Credits a postpaid account may owe. Null for a prepaid account.
 - `currency` (String) Currency code of the account's invoices, or null when none is set.

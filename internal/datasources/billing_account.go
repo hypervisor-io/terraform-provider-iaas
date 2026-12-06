@@ -35,6 +35,7 @@ type billingAccountModel struct {
 	Channel              types.String  `tfsdk:"channel"`
 	Currency             types.String  `tfsdk:"currency"`
 	CreditBalance        types.Float64 `tfsdk:"credit_balance"`
+	HeldCredit           types.Float64 `tfsdk:"held_credit"`
 	CreditLimit          types.Float64 `tfsdk:"credit_limit"`
 	Exposure             types.Float64 `tfsdk:"exposure"`
 	Headroom             types.Float64 `tfsdk:"headroom"`
@@ -62,6 +63,10 @@ func (d *billingAccountDataSource) Schema(_ context.Context, _ datasource.Schema
 			"credit_balance": schema.Float64Attribute{
 				Computed:    true,
 				Description: "Current balance in credits. Negative for a postpaid account that has used more than it has paid.",
+			},
+			"held_credit": schema.Float64Attribute{
+				Computed:    true,
+				Description: "Credits the account holds that are applied to its invoices after tax (money received above an invoice or kept from a credit note). Not part of `credit_balance`.",
 			},
 			"credit_limit": schema.Float64Attribute{
 				Computed:    true,
@@ -112,6 +117,7 @@ func (d *billingAccountDataSource) Read(ctx context.Context, _ datasource.ReadRe
 		Channel:              types.StringValue(strField(payload, "channel")),
 		Currency:             nullableString(payload["currency"]),
 		CreditBalance:        nullableFloat(payload, "credit_balance"),
+		HeldCredit:           nullableFloat(payload, "held_credit"),
 		CreditLimit:          nullableFloat(payload, "credit_limit"),
 		Exposure:             nullableFloat(payload, "exposure"),
 		Headroom:             nullableFloat(payload, "headroom"),
