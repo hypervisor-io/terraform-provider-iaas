@@ -15602,7 +15602,7 @@
       "method": "PATCH",
       "path": "/api/webhook-subscription/{user_webhookSubscriptionId}",
       "surface": "user",
-      "contract_notes": "Phase 3: event kinds invoice.* and billing.* (and the wildcard) need billing.view for a team member; without it the call answers 403 reason billing_permission_required. GET /api/webhook-event-kinds omits them for such a member, and the delivery list hides them. Billing events are delivered only while the user who saved the subscription still holds billing.view (or owns the account); a subscription saved before this rule receives none until saved again by such a user.",
+      "contract_notes": "Phase 3: event kinds invoice.* and billing.* (and the wildcard) need billing.view for a team member; without it the call answers 403 reason billing_permission_required. GET /api/webhook-event-kinds omits them for such a member, and the delivery list hides them. Billing events are delivered only while the user who saved the subscription still holds billing.view (or owns the account); a subscription saved before this rule receives none until saved again by such a user. An update by a member without billing.view is refused 403 billing_permission_required when the subscription carries billing kinds or the wildcard; an update by a user other than the recorded creator makes that user the creator.",
       "opentofu": {
         "status": "excluded",
         "reason": "outbound event-webhook subscription (account notification plumbing, not declarative infrastructure); candidate for a later phase"
