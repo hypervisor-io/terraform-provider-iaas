@@ -8749,6 +8749,48 @@
       }
     },
     {
+      "id": "billing GET /api/v1/billing/postpaid/exports",
+      "method": "GET",
+      "path": "/api/v1/billing/postpaid/exports",
+      "surface": "billing",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      }
+    },
+    {
+      "id": "billing POST /api/v1/billing/postpaid/invoices/{invoice}/exported",
+      "method": "POST",
+      "path": "/api/v1/billing/postpaid/invoices/{invoice}/exported",
+      "surface": "billing",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      }
+    },
+    {
+      "id": "billing POST /api/v1/billing/external-invoices/hint",
+      "method": "POST",
+      "path": "/api/v1/billing/external-invoices/hint",
+      "surface": "billing",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "billing-system module surface (routes/billing.php, billing token): the contract of the shipped billing modules, not customer IaC"
+      }
+    },
+    {
       "id": "user POST /api/ai/conversation",
       "method": "POST",
       "path": "/api/ai/conversation",
