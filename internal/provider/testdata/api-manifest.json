@@ -3648,6 +3648,21 @@
       "method": "PUT",
       "path": "/api/v1/instance/{instanceId}/modify/user/{userId}",
       "surface": "admin",
+      "contract_notes": "OWNER-TRANSFER: optional body fields data.backup_policy (copy|detach, default copy) and data.security_groups (copy|default, default copy); the 200 answer adds data.items (what happened to each linked item). A transfer that cannot move safely answers 422 with a typed reason (same_owner, new_owner_is_team_member, service_machine, instance_deleting, instance_migrating, instance_busy, instance_not_deployed, instance_in_vpc, load_balancer_member, autoscaling_member, kubernetes_member, volumes_attached, static_ips_attached, private_media_attached, git_application_bound, external_billing_linked, sp_pack_not_assigned, sp_pack_full, sp_pack_resources, quota_exceeded, no_default_group, invalid_choice, invalid_user) and data.blockers; warnings_not_accepted (data.accept_warnings must be true when the change opens the firewall), plan_changed (409, data.plan_fingerprint of the preview no longer matches), billing_settlement_failed (503) and owner_transfer_failed (409) change nothing. The 200 answer also carries warnings; optional body field data.allow_external_billing. Admin surface, excluded from the OpenTofu provider and the MCP server, so neither needs a change.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin GET /api/v1/instance/{instanceId}/modify/user/{userId}/preview",
+      "method": "GET",
+      "path": "/api/v1/instance/{instanceId}/modify/user/{userId}/preview",
+      "surface": "admin",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -16888,6 +16903,62 @@
       "id": "admin POST /api/v1/instance/{instanceId}/firmware/{firmware}",
       "method": "POST",
       "path": "/api/v1/instance/{instanceId}/firmware/{firmware}",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/instance/{instanceId}/import/complete",
+      "method": "POST",
+      "path": "/api/v1/instance/{instanceId}/import/complete",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/instance/{instanceId}/import/revert",
+      "method": "POST",
+      "path": "/api/v1/instance/{instanceId}/import/revert",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/instance/{instanceId}/import/check",
+      "method": "POST",
+      "path": "/api/v1/instance/{instanceId}/import/check",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/instance/{instanceId}/import/remove",
+      "method": "POST",
+      "path": "/api/v1/instance/{instanceId}/import/remove",
       "surface": "admin",
       "opentofu": {
         "status": "excluded",
