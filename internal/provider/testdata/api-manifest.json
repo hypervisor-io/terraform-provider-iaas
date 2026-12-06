@@ -15976,6 +15976,7 @@
       "method": "GET",
       "path": "/api/billing/account",
       "surface": "user",
+      "contract_notes": "Response gains held_credit (credits, number): money the account holds that is applied to its invoices after tax (money received above an invoice, the paid part of a credit note kept as credit). It is not part of credit_balance. The OpenTofu data source exposes it as held_credit and the MCP tool description names it.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_billing_account"
