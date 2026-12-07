@@ -44,6 +44,7 @@ type imageModel struct {
 	LocationID        types.String `tfsdk:"location_id"`
 	ID                types.String `tfsdk:"id"`
 	Distro            types.String `tfsdk:"distro"`
+	BootMode          types.String `tfsdk:"boot_mode"`
 }
 
 func (d *imageDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -85,6 +86,12 @@ func (d *imageDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, 
 				Computed:    true,
 				Description: "Distribution family of the matched image (e.g. `ubuntu`).",
 			},
+			"boot_mode": schema.StringAttribute{
+				Computed: true,
+				Description: "Firmware the matched image can start: `bios`, `uefi` or `uefi_bios`. Null when the " +
+					"platform does not know (for example a custom image). Use it to pick the `firmware` of an " +
+					"iaas_instance: an image whose boot_mode excludes the choice is refused by the API.",
+			},
 		},
 	}
 }
@@ -124,6 +131,11 @@ func (d *imageDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 
 	cfg.ID = types.StringValue(strField(match, "id"))
 	cfg.Distro = types.StringValue(strField(match, "distro"))
+	if mode := strField(match, "boot_mode"); mode != "" {
+		cfg.BootMode = types.StringValue(mode)
+	} else {
+		cfg.BootMode = types.StringNull()
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
 }

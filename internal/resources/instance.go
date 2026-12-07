@@ -109,6 +109,9 @@ type instanceModel struct {
 	SSHKeys  types.List   `tfsdk:"ssh_keys"`
 	Timezone types.String `tfsdk:"timezone"`
 	Cloudcfg types.String `tfsdk:"cloudcfg"`
+	// Firmware is the optional BIOS or UEFI choice sent with the deploy. Computed too: SHOW returns the
+	// instance's firmware, so it is read back; a change is applied in place through Set Firmware.
+	Firmware types.String `tfsdk:"firmware"`
 
 	// Metadata (mutable via PATCH; Computed because the server may auto-assign).
 	Hostname    types.String `tfsdk:"hostname"`
@@ -234,6 +237,21 @@ func (r *instanceResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 					"not returned by the API on read. Changing it forces a new resource.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"firmware": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Description: "Firmware the instance starts with: \"bios\" or \"uefi\". When unset the " +
+					"instance starts with BIOS (or keeps the firmware it has) and the attribute reports it. An image whose boot_mode (the " +
+					"iaas_image attribute) cannot start the choice is refused by the API (422 " +
+					"firmware_unsupported_by_image). It is read back from the API, so setting it to the value " +
+					"the instance already has (for example after an import) is no change. Changing it updates the instance " +
+					"in place through the Set Firmware API (it takes effect at the next stop and start, or on Proxmox at the " +
+					"next deploy or rebuild); a change made in the panel shows as an in-place update, never a replacement.",
+				Validators: []validator.String{stringvalidator.OneOf("bios", "uefi")},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"cloudcfg": schema.StringAttribute{
@@ -461,6 +479,9 @@ func (r *instanceResource) Create(ctx context.Context, req resource.CreateReques
 	if !plan.Cloudcfg.IsNull() && !plan.Cloudcfg.IsUnknown() {
 		phase2["cloudcfg"] = plan.Cloudcfg.ValueString()
 	}
+	if !plan.Firmware.IsNull() && !plan.Firmware.IsUnknown() {
+		phase2["firmware"] = plan.Firmware.ValueString()
+	}
 
 	deployResp, err := r.client.DeployInstance(ctx, id, phase2)
 	if err != nil {
@@ -642,6 +663,11 @@ func (r *instanceResource) Update(ctx context.Context, req resource.UpdateReques
 		}
 	}
 
+	if err := r.applyInstanceFirmware(ctx, state.ID.ValueString(), plan.Firmware, state.Firmware); err != nil {
+		resp.Diagnostics.Append(diagFromErr("Error setting instance firmware", err))
+		return
+	}
+
 	if !plan.Tags.IsUnknown() && !plan.Tags.IsNull() && !plan.Tags.Equal(state.Tags) {
 		if err := r.applyInstanceTags(ctx, state.ID.ValueString(), plan.Tags.ValueString()); err != nil {
 			resp.Diagnostics.Append(diagFromErr("Error setting instance tags", err))
@@ -775,6 +801,7 @@ func instanceStateFromAPI(obj map[string]any, prior instanceModel) instanceModel
 		SSHKeys:  prior.SSHKeys,
 		Timezone: prior.Timezone,
 		Cloudcfg: prior.Cloudcfg,
+		Firmware: instanceFirmwareFromAPI(obj, prior.Firmware),
 
 		// Metadata.
 		Hostname:    stringFromAPI(obj, "hostname", prior.Hostname),
@@ -806,6 +833,27 @@ func instanceStateFromAPI(obj map[string]any, prior instanceModel) instanceModel
 
 		Timeouts: prior.Timeouts,
 	}
+}
+
+// applyInstanceFirmware sets the firmware in place when the plan names one that differs from the state
+// (an unset or unknown plan value is never sent).
+func (r *instanceResource) applyInstanceFirmware(ctx context.Context, id string, plan, state types.String) error {
+	if plan.IsUnknown() || plan.IsNull() || plan.ValueString() == "" || plan.Equal(state) {
+		return nil
+	}
+	return r.client.SetInstanceFirmware(ctx, id, plan.ValueString())
+}
+
+// instanceFirmwareFromAPI reads the instance firmware from SHOW (bios or uefi). When SHOW does not carry it the prior value is kept,
+// and a still-unknown value (the attribute is Computed) becomes null so the apply never returns an unknown.
+func instanceFirmwareFromAPI(obj map[string]any, prior types.String) types.String {
+	if raw, ok := obj["firmware"].(string); ok && raw != "" {
+		return types.StringValue(raw)
+	}
+	if prior.IsUnknown() {
+		return types.StringNull()
+	}
+	return prior
 }
 
 // nestedBoolFromAPI extracts a bool sub-field (e.g. "active") from an

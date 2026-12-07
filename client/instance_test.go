@@ -616,3 +616,34 @@ func TestCreateCSInstance_InProgress409GivesUpAtTheCap(t *testing.T) {
 		t.Fatal("expected the 409 after the cap")
 	}
 }
+
+// R2-1: SetInstanceFirmware posts to /instance/{id}/firmware/{firmware}, refuses a bad value before any call, and
+// surfaces a refusal as an error.
+func TestSetInstanceFirmware(t *testing.T) {
+	var gotMethod, gotPath string
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			_, _ = w.Write([]byte(`{"success":true,"message":"Firmware set to uefi."}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"success":false,"reason":"firmware_unsupported_on_node","message":"UEFI cannot be selected yet."}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	if err := c.SetInstanceFirmware(context.Background(), "i1", "uefi"); err != nil {
+		t.Fatalf("SetInstanceFirmware: %v", err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/instance/i1/firmware/uefi" {
+		t.Errorf("got %s %s", gotMethod, gotPath)
+	}
+	if err := c.SetInstanceFirmware(context.Background(), "i1", "coreboot"); err == nil {
+		t.Error("a firmware other than bios or uefi must be refused before any call")
+	}
+	status = http.StatusConflict
+	if err := c.SetInstanceFirmware(context.Background(), "i1", "uefi"); err == nil {
+		t.Error("a refusal must be an error")
+	}
+}

@@ -40,5 +40,6 @@ output "image_id" {
 
 ### Read-Only
 
+- `boot_mode` (String) Firmware the matched image can start: `bios`, `uefi` or `uefi_bios`. Null when the platform does not know (for example a custom image). Use it to pick the `firmware` of an iaas_instance: an image whose boot_mode excludes the choice is refused by the API.
 - `distro` (String) Distribution family of the matched image (e.g. `ubuntu`).
 - `id` (String) UUID of the matched image.

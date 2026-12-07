@@ -10,7 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hypervisor-io/terraform-provider-iaas/client"
 )
 
@@ -150,5 +156,104 @@ func TestCloudCapacityDiagnosticIncludesReason(t *testing.T) {
 				t.Fatalf("diagnostic = %s", diagnostic.Detail())
 			}
 		})
+	}
+}
+
+// IMAGE-BOOT-MODE: firmware is an optional, computed deploy input read back from SHOW; an unknown value is refused at plan time.
+func TestInstanceFirmwareIsReadBackAndValidated(t *testing.T) {
+	state := instanceStateFromAPI(map[string]any{"id": "i1", "firmware": "uefi"}, instanceModel{Firmware: types.StringNull()})
+	if state.Firmware.ValueString() != "uefi" {
+		t.Fatalf("firmware must be read from SHOW (an imported or existing instance), got %q", state.Firmware.ValueString())
+	}
+	state = instanceStateFromAPI(map[string]any{"id": "i1"}, instanceModel{Firmware: types.StringValue("bios")})
+	if state.Firmware.ValueString() != "bios" {
+		t.Fatalf("without the key the prior value is kept, got %q", state.Firmware.ValueString())
+	}
+	state = instanceStateFromAPI(map[string]any{"id": "i1"}, instanceModel{Firmware: types.StringUnknown()})
+	if !state.Firmware.IsNull() {
+		t.Fatalf("a computed firmware SHOW does not carry becomes null, never unknown, got %v", state.Firmware)
+	}
+
+	var resp resource.SchemaResponse
+	(&instanceResource{}).Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	attr, ok := resp.Schema.Attributes["firmware"].(schema.StringAttribute)
+	if !ok {
+		t.Fatal("iaas_instance has no firmware attribute")
+	}
+	if !attr.Optional || !attr.Computed || attr.Required {
+		t.Fatalf("firmware must be Optional and Computed: %+v", attr)
+	}
+	// Plan behaviour (R2-1): no firmware change ever replaces the instance; it is applied in place by Update.
+	obj := tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, map[string]tftypes.Value{})
+	replaces := func(state, plan types.String, creating bool) bool {
+		raw := obj
+		if creating {
+			raw = tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, nil)
+		}
+		for _, m := range attr.PlanModifiers {
+			r := planmodifier.StringResponse{PlanValue: plan}
+			m.PlanModifyString(context.Background(), planmodifier.StringRequest{StateValue: state, PlanValue: plan, ConfigValue: plan,
+				State: tfsdk.State{Raw: raw}, Plan: tfsdk.Plan{Raw: obj}}, &r)
+			if r.RequiresReplace {
+				return true
+			}
+		}
+		return false
+	}
+	if replaces(types.StringValue("bios"), types.StringValue("bios"), false) {
+		t.Fatal("adding firmware equal to the instance's own firmware must not replace the instance")
+	}
+	if replaces(types.StringNull(), types.StringValue("bios"), true) {
+		t.Fatal("a first value on create is not a replacement")
+	}
+	if replaces(types.StringValue("uefi"), types.StringValue("bios"), false) {
+		t.Fatal("a firmware change (or drift from a panel change) must update in place, never replace the instance")
+	}
+	for _, v := range []string{"bios", "uefi"} {
+		var r validator.StringResponse
+		for _, val := range attr.Validators {
+			val.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue(v)}, &r)
+		}
+		if r.Diagnostics.HasError() {
+			t.Fatalf("%q must be accepted: %v", v, r.Diagnostics)
+		}
+	}
+	var bad validator.StringResponse
+	for _, val := range attr.Validators {
+		val.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue("coreboot")}, &bad)
+	}
+	if !bad.Diagnostics.HasError() {
+		t.Fatal("an unknown firmware must be refused at plan time")
+	}
+}
+
+// R2-1: a firmware that differs from the state is sent through Set Firmware; an unchanged, unset or unknown one is not.
+func TestInstanceFirmwareIsAppliedInPlace(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"success":true,"message":"Firmware set to bios."}`))
+	}))
+	defer srv.Close()
+	r := &instanceResource{client: client.New(srv.URL+"/api", "tok", 10*time.Second, false)}
+	ctx := context.Background()
+	for _, c := range []struct{ plan, state types.String }{
+		{types.StringValue("bios"), types.StringValue("bios")},
+		{types.StringNull(), types.StringValue("uefi")},
+		{types.StringUnknown(), types.StringValue("uefi")},
+	} {
+		if err := r.applyInstanceFirmware(ctx, "i1", c.plan, c.state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(paths) != 0 {
+		t.Fatalf("nothing must be sent for an unchanged, unset or unknown firmware: %v", paths)
+	}
+	if err := r.applyInstanceFirmware(ctx, "i1", types.StringValue("bios"), types.StringValue("uefi")); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(paths, []string{"POST /api/instance/i1/firmware/bios"}) {
+		t.Fatalf("paths = %v", paths)
 	}
 }

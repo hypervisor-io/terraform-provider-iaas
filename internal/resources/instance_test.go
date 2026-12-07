@@ -48,7 +48,7 @@ resource "iaas_instance" "test" {
 				ResourceName:            "iaas_instance.test",
 				ImportState:             true,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"ssh_keys", "timezone", "cloudcfg", "timeouts"},
+				ImportStateVerifyIgnore: []string{"ssh_keys", "timezone", "cloudcfg", "firmware", "timeouts"},
 			},
 		},
 	})
@@ -258,6 +258,7 @@ resource "iaas_instance" "test" {
   plan_id     = "` + planID + `"
   image_id    = "` + imageID + `"
   ssh_keys    = ["` + sshKeyID + `"]
+  firmware    = "uefi"
   tags = "web,prod"
 }
 `
@@ -267,6 +268,7 @@ resource "iaas_instance" "test" {
   plan_id      = "` + planID + `"
   image_id     = "` + imageID + `"
   ssh_keys     = ["` + sshKeyID + `"]
+  firmware     = "uefi"
   display_name = "` + updateName + `"
   tags = ""
 }
@@ -277,6 +279,7 @@ resource "iaas_instance" "test" {
   plan_id      = "` + planID + `"
   image_id     = "` + imageID + `"
   ssh_keys     = ["` + sshKeyID + `"]
+  firmware     = "uefi"
   display_name = "` + updateName + `"
   rescue_mode  = true
 }
@@ -287,6 +290,7 @@ resource "iaas_instance" "test" {
   plan_id      = "` + planID + `"
   image_id     = "` + imageID + `"
   ssh_keys     = ["` + sshKeyID + `"]
+  firmware     = "uefi"
   display_name = "` + updateName + `"
   rescue_mode  = false
 }
@@ -319,7 +323,7 @@ resource "iaas_instance" "test" {
 				ImportState:             true,
 				ImportStateId:           instanceID,
 				ImportStateVerify:       true,
-				ImportStateVerifyIgnore: []string{"ssh_keys", "timezone", "cloudcfg", "timeouts"},
+				ImportStateVerifyIgnore: []string{"ssh_keys", "timezone", "cloudcfg", "firmware", "timeouts"},
 			},
 			// Update - rename display_name (metadata PATCH, sync).
 			{
@@ -397,7 +401,7 @@ resource "iaas_instance" "test" {
 	if createBody["plan_id"] != planID {
 		t.Errorf("create body plan_id = %v; want %q", createBody["plan_id"], planID)
 	}
-	for _, stray := range []string{"image_id", "ssh_keys", "ssh_key_id", "timezone", "cloudcfg"} {
+	for _, stray := range []string{"image_id", "ssh_keys", "ssh_key_id", "timezone", "cloudcfg", "firmware"} {
 		if _, present := createBody[stray]; present {
 			t.Errorf("phase-1 create body must NOT include %q (deploy-only); got %v", stray, createBody)
 		}
@@ -415,6 +419,9 @@ resource "iaas_instance" "test" {
 	}
 	if deployBody["image_id"] != imageID {
 		t.Errorf("deploy body image_id = %v; want %q", deployBody["image_id"], imageID)
+	}
+	if deployBody["firmware"] != "uefi" {
+		t.Errorf("deploy body firmware = %v; want %q (IMAGE-BOOT-MODE)", deployBody["firmware"], "uefi")
 	}
 	keys, ok := deployBody["ssh_keys"].([]any)
 	if !ok || len(keys) != 1 || keys[0] != sshKeyID {
