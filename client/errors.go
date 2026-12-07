@@ -35,6 +35,18 @@ const ReasonAccountLocked = "account_locked"
 // reason account_locked. The IP-allowlist advice would mislead in that case.
 const accountLockedHint = "The account is on hold. Open a support ticket."
 
+// Typed 422 refusals of a billed create (static IP allocate and others): the
+// account cannot pay for the new resource. Not retryable; the hint says what to do.
+const (
+	ReasonCreditLimitReached = "credit_limit_reached"
+	ReasonInsufficientCredit = "insufficient_credit"
+)
+
+const (
+	creditLimitHint        = "credit limit reached, pay the open invoice or ask for a higher limit"
+	insufficientCreditHint = "not enough credit, top up"
+)
+
 // APIError represents a non-2xx response from the IaaS API.
 // It is a plain Go error - no terraform-plugin-framework dependency.
 // Resource-layer code translates *APIError → Terraform diagnostics.
@@ -186,6 +198,12 @@ func responseError(resp *http.Response, body []byte) error {
 	switch resp.StatusCode {
 	case http.StatusUnprocessableEntity: // 422
 		apiErr.Message = msg
+		switch apiErr.Reason {
+		case ReasonCreditLimitReached:
+			apiErr.Message = msg + "; " + creditLimitHint
+		case ReasonInsufficientCredit:
+			apiErr.Message = msg + "; " + insufficientCreditHint
+		}
 		if len(parsed.Errors) > 0 {
 			fieldErrs := make(map[string][]string, len(parsed.Errors))
 			for field, raw := range parsed.Errors {

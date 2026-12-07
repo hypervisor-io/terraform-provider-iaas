@@ -14518,7 +14518,8 @@
       "mcp": {
         "status": "covered",
         "tool": "user.static_ip.allocate"
-      }
+      },
+      "contract_notes": "A refused allocation answers a typed 4xx and never 200 with success:false: HTTP 422 {success:false, message, reason} with reason credit_limit_reached (postpaid account at its credit limit), insufficient_credit (prepaid account without credit for the first hour), account_overdue, account_locked, or allocation_refused (no address left, location not offered, quota or any other refusal). The success answer is unchanged. The panel route POST /user/static-ips/allocate answers the same. The admin API has no static IP allocate endpoint. Provider and MCP: read `success` and `message` as before; a caller that treated any 200 as success must now check the status."
     },
     {
       "id": "user GET /api/static-ips/available",

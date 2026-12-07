@@ -3,8 +3,11 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -295,5 +298,50 @@ func TestGetStaticIP_Page2(t *testing.T) {
 	}
 	if obj["status"] != "allocated" {
 		t.Errorf("obj[status] = %v; want allocated", obj["status"])
+	}
+}
+
+// A refused allocation is a typed 422, sent once (never retried), with a hint.
+func TestAllocateStaticIP_TypedRefusal422(t *testing.T) {
+	cases := []struct{ reason, hint string }{
+		{"credit_limit_reached", "pay the open invoice or ask for a higher limit"},
+		{"insufficient_credit", "not enough credit, top up"},
+		{"allocation_refused", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.reason, func(t *testing.T) {
+			var calls int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				atomic.AddInt32(&calls, 1)
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"success":false,"message":"Refused.","reason":"` + tc.reason + `"}`))
+			}))
+			defer srv.Close()
+			c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+			_, err := c.AllocateStaticIP(context.Background(), map[string]any{"ip_id": "x"})
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != 422 || apiErr.Reason != tc.reason {
+				t.Fatalf("err = %#v", err)
+			}
+			if tc.hint != "" && !strings.Contains(apiErr.Message, tc.hint) {
+				t.Errorf("message %q lacks %q", apiErr.Message, tc.hint)
+			}
+			if n := atomic.LoadInt32(&calls); n != 1 {
+				t.Errorf("calls = %d; want 1 (no retry)", n)
+			}
+		})
+	}
+}
+
+// Older panels answer 200 with success:false: still a clean error.
+func TestAllocateStaticIP_Legacy200SuccessFalse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":false,"message":"Credit limit reached."}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	obj, err := c.AllocateStaticIP(context.Background(), map[string]any{"ip_id": "x"})
+	if err == nil || obj != nil || !strings.Contains(err.Error(), "Credit limit reached.") {
+		t.Fatalf("obj=%v err=%v", obj, err)
 	}
 }
