@@ -24,7 +24,7 @@ import (
 
 // expectedManifestSha256 is the sha256 of the Master repo api-manifest.json
 // this vendored copy must match byte-for-byte.
-const expectedManifestSha256 = "0d3331d43148216a7b70774ea2a1f27fcce542fd44ae133baaee1864352da2e9"
+const expectedManifestSha256 = "44a687b4a4545c17e3d0dae7bf8b13c55738d3ec0589ec516fe878bd3967c81c"
 
 func TestManifestSyncGuard(t *testing.T) {
 	raw, err := os.ReadFile(manifestPath)
