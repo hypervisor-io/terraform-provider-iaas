@@ -91,6 +91,16 @@
     ],
     "not_applied_to": ["admin panel", "admin api/v1"]
   },
+  "account_lock_contract": {
+    "note": "Cross-cutting typed refusal, not a per-endpoint field: an account locked after a gateway chargeback of spent top-up credit (CHARGEBACK-LOCK). Every user API route answers HTTP 403 {success:false, message, reason:'account_locked'} for a token of that account or of its team members, except the exempt utility endpoints and admin impersonation tokens (the user API has no ticket endpoints). A billed create that reaches BilledCreateGate (AI tools, autoscaling growth, Kubernetes service load balancers, internal paths, and admin creates on the customer's behalf) answers 422 with reason account_locked. The customer message is neutral: Your account is on hold, open a support ticket. The sandbox (E2B) key auth answers 403 with error_code account_locked. A won dispute does not lift it: only an administrator does.",
+    "surfaces": ["user"],
+    "status_code": 403,
+    "create_gate_status_code": 422,
+    "reasons": ["account_locked"],
+    "response_fields": ["success", "message", "reason"],
+    "opentofu": "provider follow-up: surface the typed reason account_locked (the message tells the customer to contact support); skip the IP-lock and scope hint it appends to 401 and 403 for this reason, like for account_* reasons. No new resource or attribute. This repository was not changed here.",
+    "mcp": "follow-up: tool errors already carry the API message and reason; add account_locked to the documented error reasons so an agent stops retrying and tells the user to open a support ticket. This repository was not changed here."
+  },
   "account_status_contract": {
     "note": "Cross-cutting auth error, not a per-endpoint field: users.status 0 Inactive, 1 Active, 2 Suspended. Only an Active account (1) may authenticate. A token whose user (or, for a team member, whose account owner) is not Active gets HTTP 403 with {success:false, message, reason}. Admin impersonation tokens (kind=impersonation) are exempt on the user surface.",
     "surfaces": [
@@ -7311,6 +7321,7 @@
       "method": "POST",
       "path": "/api/v1/user/{userId}/promote",
       "surface": "admin",
+      "contract_notes": "Promotion moves the person only (SUBUSER-PROMOTE). While the sub-user still owns any billable resource (instances, microVMs and their snapshots, volumes, load balancers, managed databases, Kubernetes clusters, S3 buckets, VPCs, NAT and VPN gateways, static IPs, images, self-provisioned services) the call is refused with HTTP 409 {success:false, message, reason:'subuser_has_resources', data:{resources:{<type>:<count>}}}; move the resources first (owner transfer), then promote. A user that is already a main account keeps its HTTP 400. The provider and the MCP server do not cover this endpoint: it stays excluded (admin surface).",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -479,5 +480,55 @@ func TestResponseError_401_IgnoresNothingNew(t *testing.T) {
 	}
 	if apiErr.Message != "Unauthenticated.; "+ipLockHint {
 		t.Errorf("401 message changed: %s", apiErr.Message)
+	}
+}
+
+func TestResponseError_AccountLocked(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"403 reason", 403, `{"success":false,"message":"Your account is on hold, open a support ticket.","reason":"account_locked"}`},
+		{"422 create gate", 422, `{"success":false,"message":"Your account is on hold, open a support ticket.","reason":"account_locked"}`},
+		{"403 sandbox error_code", 403, `{"error":"Your account is on hold, open a support ticket.","error_code":"account_locked"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := responseError(&http.Response{StatusCode: tc.status, Header: http.Header{}}, []byte(tc.body))
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("want *APIError, got %T", err)
+			}
+			if apiErr.Reason != ReasonAccountLocked {
+				t.Errorf("Reason = %q", apiErr.Reason)
+			}
+			if !strings.Contains(apiErr.Message, "The account is on hold. Open a support ticket.") {
+				t.Errorf("missing hold hint: %s", apiErr.Message)
+			}
+			for _, bad := range []string{"IP-locked", "IP address", "not active", "reactivate"} {
+				if strings.Contains(apiErr.Message, bad) {
+					t.Errorf("must not contain %q: %s", bad, apiErr.Message)
+				}
+			}
+		})
+	}
+}
+
+func TestResponseError_AccountLocked_HTTPTest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		_, _ = w.Write([]byte(`{"success":false,"message":"Your account is on hold, open a support ticket.","reason":"account_locked"}`))
+	}))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	var apiErr *APIError
+	if !errors.As(responseError(resp, b), &apiErr) || apiErr.Reason != ReasonAccountLocked {
+		t.Fatalf("got %v", apiErr)
 	}
 }

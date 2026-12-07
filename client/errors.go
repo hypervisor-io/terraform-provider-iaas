@@ -25,6 +25,16 @@ const ipLockHint = "check that your token is registered from this IP address (to
 const accountStatusHint = "the account behind this token, or the account it belongs to, is not active (inactive or suspended); " +
 	"ask the panel administrator to reactivate it"
 
+// ReasonAccountLocked is the typed refusal of an account locked after a gateway
+// chargeback of spent top-up credit: HTTP 403 on every user API route, 422 on a
+// billed create, and 403 with error_code account_locked on the sandbox key auth.
+// Retrying never helps; only an administrator lifts it.
+const ReasonAccountLocked = "account_locked"
+
+// accountLockedHint replaces ipLockHint (403) and is appended to a 422 for
+// reason account_locked. The IP-allowlist advice would mislead in that case.
+const accountLockedHint = "The account is on hold. Open a support ticket."
+
 // APIError represents a non-2xx response from the IaaS API.
 // It is a plain Go error - no terraform-plugin-framework dependency.
 // Resource-layer code translates *APIError → Terraform diagnostics.
@@ -111,6 +121,7 @@ func responseError(resp *http.Response, body []byte) error {
 		Error   string                     `json:"error"`
 		Errors  map[string]json.RawMessage `json:"errors"`
 		Reason  json.RawMessage            `json:"reason"`
+		Code    string                     `json:"error_code"`
 		Pending []json.RawMessage          `json:"pending_nat_gateways"`
 	}
 	_ = json.Unmarshal(body, &parsed) // best-effort; ignore unmarshal failures
@@ -120,6 +131,11 @@ func responseError(resp *http.Response, body []byte) error {
 	var reason string
 	if len(parsed.Reason) > 0 && json.Unmarshal(parsed.Reason, &reason) == nil {
 		apiErr.Reason = reason
+	}
+
+	// The sandbox key auth names the typed refusal in error_code, not reason.
+	if apiErr.Reason == "" && parsed.Code == ReasonAccountLocked {
+		apiErr.Reason = ReasonAccountLocked
 	}
 
 	// pending_nat_gateways is a list of ids; an entry given as an object is
@@ -148,6 +164,23 @@ func responseError(resp *http.Response, body []byte) error {
 		if msg == "" {
 			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
+	}
+
+	// An account on hold: one clear sentence, never the IP-lock or scope hint.
+	if apiErr.Reason == ReasonAccountLocked &&
+		(resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusUnprocessableEntity) {
+		apiErr.Message = msg + "; " + accountLockedHint
+		if resp.StatusCode == http.StatusUnprocessableEntity && len(parsed.Errors) > 0 {
+			fieldErrs := make(map[string][]string, len(parsed.Errors))
+			for field, raw := range parsed.Errors {
+				var msgs []string
+				if err := json.Unmarshal(raw, &msgs); err == nil {
+					fieldErrs[field] = msgs
+				}
+			}
+			apiErr.FieldErrors = fieldErrs
+		}
+		return apiErr
 	}
 
 	switch resp.StatusCode {
