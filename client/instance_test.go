@@ -647,3 +647,10 @@ func TestSetInstanceFirmware(t *testing.T) {
 		t.Error("a refusal must be an error")
 	}
 }
+
+// The panel's processing lock on an Idempotency-Key lasts 10 minutes: the default wait must outlast it.
+func TestDefaultInProgressWaitOutlastsPanelLock(t *testing.T) {
+	if c := New("http://x/api", "t", time.Second, false); c.inProgressTotalCap < 600*time.Second {
+		t.Fatalf("inProgressTotalCap = %v; must exceed the panel's 600 s lock", c.inProgressTotalCap)
+	}
+}

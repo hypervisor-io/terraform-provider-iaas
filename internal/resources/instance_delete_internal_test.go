@@ -172,3 +172,48 @@ func TestInstanceDelete_OtherConflictsFailWithoutPolling(t *testing.T) {
 		t.Fatalf("diags=%v deletes=%d shows=%d; another 409 is an error, never polled or repeated", resp.Diagnostics, f.deletes, f.shows)
 	}
 }
+
+// 503 delete_dispatch_unconfirmed means accepted: sent once, then polled to 404.
+func TestInstanceDelete_503DispatchUnconfirmedIsAcceptedSentOnce(t *testing.T) {
+	f := &instDelFake{onDelete: func(_ int32, w http.ResponseWriter) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"success":false,"reason":"delete_dispatch_unconfirmed","message":"The delete may already be running."}`))
+	}, showReply: func(n int32) (int, string) {
+		if n < 3 {
+			return 200, instDeleting
+		}
+		return 404, `{}`
+	}}
+	r, req := instDelFixture(t, f)
+	var resp resource.DeleteResponse
+	r.Delete(context.Background(), req, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("503 delete_dispatch_unconfirmed must be accepted: %v", resp.Diagnostics)
+	}
+	if f.deletes != 1 || f.shows < 3 {
+		t.Fatalf("deletes=%d shows=%d; want one DELETE and a poll to 404", f.deletes, f.shows)
+	}
+}
+
+// Typed refusals are errors, never repeated and never polled; a 5xx is not replayed.
+func TestInstanceDelete_TypedRefusalsFailOnceWithoutPolling(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		reason string
+	}{
+		{409, "delete_refused"}, {409, "instance_protected"}, {502, "node_refused"}, {503, "node_unavailable"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			f := &instDelFake{onDelete: func(_ int32, w http.ResponseWriter) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"success":false,"reason":"` + tc.reason + `","message":"Refused by the panel."}`))
+			}, showReply: func(int32) (int, string) { return 200, instDeleting }}
+			r, req := instDelFixture(t, f)
+			var resp resource.DeleteResponse
+			r.Delete(context.Background(), req, &resp)
+			if !resp.Diagnostics.HasError() || f.shows != 0 || f.deletes != 1 {
+				t.Fatalf("diags=%v deletes=%d shows=%d; want one DELETE, an error, no polling", resp.Diagnostics, f.deletes, f.shows)
+			}
+		})
+	}
+}

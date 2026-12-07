@@ -156,10 +156,16 @@ func (c *Client) SetInstanceFirmware(ctx context.Context, id, firmware string) e
 	return c.doVoid(ctx, "POST", "/instance/"+url.PathEscape(id)+"/firmware/"+url.PathEscape(firmware), nil)
 }
 
+// ReasonDeleteDispatchUnconfirmed is the typed 503 of an instance delete whose
+// dispatch to the node could not be confirmed: treat it as accepted and poll.
+const ReasonDeleteDispatchUnconfirmed = "delete_dispatch_unconfirmed"
+
 // DeleteCSInstance enqueues deletion of an instance. The DELETE is asynchronous
 // (the slave finalizes and the row soft-deletes later), so the resource converges
 // by polling GetInstance until IsNotFound. A failure (e.g. protection_enabled) is
-// signalled with success:false at HTTP 200, which doVoid surfaces as an error.
+// signalled with a typed 409 (delete_refused, instance_protected, instance_migrating),
+// 502 node_refused or 503 node_unavailable; an older panel answers 200 success:false,
+// which is still surfaced as an error.
 //
 // A 409 with reason delete_in_progress is NOT an error: a delete of this instance
 // is already running (the panel retries it on its own), nothing was started or
@@ -168,10 +174,21 @@ func (c *Client) DeleteCSInstance(ctx context.Context, id string) error {
 	if id == "" {
 		return fmt.Errorf("DeleteCSInstance: empty id")
 	}
-	err := c.doVoid(ctx, "DELETE", "/cloud-service/instances/"+url.PathEscape(id), nil)
+	// Sent ONCE: a 5xx does not prove the destroy never started, so it is never
+	// replayed here (only the typed busy 409 answers are waited out).
+	err := c.doVoidOnce(ctx, "DELETE", "/cloud-service/instances/"+url.PathEscape(id), nil)
 	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Reason == ReasonDeleteInProgress {
-		return nil
+	if errors.As(err, &apiErr) {
+		if apiErr.Status == http.StatusConflict && apiErr.Reason == ReasonDeleteInProgress {
+			return nil
+		}
+		// 503 delete_dispatch_unconfirmed: accepted, the node may already be
+		// deleting; the caller polls until the instance is gone or delete_state
+		// is failed. Other typed refusals (409 delete_refused, instance_protected,
+		// instance_migrating; 502 node_refused; 503 node_unavailable) are errors.
+		if apiErr.Status == http.StatusServiceUnavailable && apiErr.Reason == ReasonDeleteDispatchUnconfirmed {
+			return nil
+		}
 	}
 	return err
 }

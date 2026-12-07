@@ -37,8 +37,9 @@ const (
 	maxBusyAttempts = 5               // 1 initial + up to 4 retries
 	defaultBusyWait = 1 * time.Second // when the header is absent or unparsable
 	// defaultInProgressTotalCap is the total wait for a 409 idempotency_in_progress: the Master's claim
-	// on a key lasts 180 s, so the wait outlasts it.
-	defaultInProgressTotalCap   = 200 * time.Second
+	// on a key lasts 10 minutes (600 s; it was 180 s before the admin API gained the same
+	// header), so the wait outlasts it.
+	defaultInProgressTotalCap   = 620 * time.Second
 	ReasonIdempotencyInProgress = "idempotency_in_progress"
 
 	defaultBusyWaitCap  = 10 * time.Second // upper bound of ONE wait, whatever Retry-After says
@@ -88,7 +89,7 @@ type Client struct {
 
 	// inProgressTotalCap bounds how long a keyed request waits for a first request
 	// with the same Idempotency-Key that is still running (409 idempotency_in_progress).
-	// The Master's claim lasts 180 s, so the default is a little longer.
+	// The Master's claim lasts 600 s, so the default is a little longer.
 	inProgressTotalCap time.Duration
 }
 
@@ -167,7 +168,7 @@ func New(endpoint, token string, timeout time.Duration, insecure bool) *Client {
 //     returned immediately without retry, EXCEPT on a keyed request (an
 //     Idempotency-Key header is set): a timeout or reset is retried with the
 //     same key, and a 409 idempotency_in_progress is waited out (up to
-//     inProgressTotalCap, 200 s) and sent again with the same key.
+//     inProgressTotalCap, 620 s) and sent again with the same key.
 //   - Retried requests use exponential back-off + jitter, up to maxRetryAttempts
 //     total tries (1 initial + 3 retries).
 //   - The back-off sleep is cancellable via ctx.
