@@ -993,6 +993,7 @@
       "method": "DELETE",
       "path": "/api/v1/database/{api_managed_database}",
       "surface": "admin",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). New optional body field delete_backups (boolean, default false): also delete the database's backups (objects, point-in-time archive, records) once the VM is gone. The answer then carries backups:{deleted:boolean, remaining:integer, reason?:backup_storage_refused|backup_in_progress|backup_in_use_by_restore|backup_destination_unavailable|archive_prefix_shared}; a refusing backup destination never fails the delete, retention finishes the removal. Without it the backups are kept and listed under /api/deleted-database-backups. The database status after a finished delete is the terminal value deleted (it stayed destroying before).",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -9462,6 +9463,7 @@
       "method": "DELETE",
       "path": "/api/database/{user_dbId}",
       "surface": "user",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). New optional body field delete_backups (boolean, default false): also delete the database's backups (objects, point-in-time archive, records) once the VM is gone. The answer then carries backups:{deleted:boolean, remaining:integer, reason?:backup_storage_refused|backup_in_progress|backup_in_use_by_restore|backup_destination_unavailable|archive_prefix_shared}; a refusing backup destination never fails the delete, retention finishes the removal. Without it the backups are kept and listed under /api/deleted-database-backups. The database status after a finished delete is the terminal value deleted (it stayed destroying before).",
       "opentofu": {
         "status": "covered",
         "type": "iaas_managed_database"
@@ -16239,6 +16241,51 @@
       }
     },
     {
+      "id": "user GET /api/deleted-database-backups",
+      "method": "GET",
+      "path": "/api/deleted-database-backups",
+      "surface": "user",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Lists the backups of managed databases the account deleted without deleting their backups. Query: database_id (optional), page, per_page. Answer {success, data:[{id, database_id, database_name, engine, engine_version, database_deleted_at, policy_id, backup_type, status, size_bytes, encrypted, created_at, restorable}], meta:{current_page,last_page,per_page,total}}; no object key or path. A backup of another account, or of a live database, is never listed.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative operation on backups of an already-deleted database, not a declarative resource lifecycle; the delete_backups choice at database destroy is modelled on iaas_managed_database"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.deleted_database_backup.list"
+      }
+    },
+    {
+      "id": "user DELETE /api/deleted-database-backups/{user_deletedDbBackupId}",
+      "method": "DELETE",
+      "path": "/api/deleted-database-backups/{user_deletedDbBackupId}",
+      "surface": "user",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Deletes one backup of a deleted database and its object; a full takes its dependent incrementals and, as the last full, the point-in-time archive. 404 not_found for an unknown backup, another account's backup and a backup of a live database alike; 409 backup_has_dependents, backup_in_progress, backup_in_use_by_restore.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative operation on backups of an already-deleted database, not a declarative resource lifecycle; the delete_backups choice at database destroy is modelled on iaas_managed_database"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.deleted_database_backup.delete"
+      }
+    },
+    {
+      "id": "user POST /api/deleted-database-backups/{user_deletedDbBackupId}/restore-to-new",
+      "method": "POST",
+      "path": "/api/deleted-database-backups/{user_deletedDbBackupId}/restore-to-new",
+      "surface": "user",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Restores a backup of a deleted database into a NEW database; the backup id is the path, body is optional name, db_plan_id, vpc_id, vpc_subnet_id (a point in time is not offered). Same 202 answer, refusals and billing-at-activation as POST /api/database/{id}/restore-to-new; 404 not_found for another account's backup and a backup of a live database.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative operation on backups of an already-deleted database, not a declarative resource lifecycle; the delete_backups choice at database destroy is modelled on iaas_managed_database"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.deleted_database_backup.restore_to_new"
+      }
+    },
+    {
       "id": "admin GET /api/v1/microvm/connector/{microvmConnectorId}",
       "method": "GET",
       "path": "/api/v1/microvm/connector/{microvmConnectorId}",
@@ -17359,6 +17406,51 @@
       "method": "PUT",
       "path": "/api/v1/microvm/pool/policy/{microvmPoolPolicyId}",
       "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin GET /api/v1/deleted-database-backups",
+      "method": "GET",
+      "path": "/api/v1/deleted-database-backups",
+      "surface": "admin",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Same rows as the user list across accounts, plus user_id in each row; query user_id and database_id filter.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase"
+      }
+    },
+    {
+      "id": "admin DELETE /api/v1/deleted-database-backups/{api_deleted_db_backup}",
+      "method": "DELETE",
+      "path": "/api/v1/deleted-database-backups/{api_deleted_db_backup}",
+      "surface": "admin",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Deletes one backup of a deleted database and its object; a full takes its dependent incrementals and, as the last full, the point-in-time archive. 404 not_found for an unknown backup, another account's backup and a backup of a live database alike; 409 backup_has_dependents, backup_in_progress, backup_in_use_by_restore.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "destructive/irreversible admin op excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/deleted-database-backups/{api_deleted_db_backup}/restore-to-new",
+      "method": "POST",
+      "path": "/api/v1/deleted-database-backups/{api_deleted_db_backup}/restore-to-new",
+      "surface": "admin",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Restores a backup of a deleted database into a NEW database; the backup id is the path, body is optional name, db_plan_id, vpc_id, vpc_subnet_id (a point in time is not offered). Same 202 answer, refusals and billing-at-activation as POST /api/database/{id}/restore-to-new; 404 not_found for another account's backup and a backup of a live database. Optional Idempotency-Key.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"

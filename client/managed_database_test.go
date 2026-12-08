@@ -3,8 +3,10 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -658,5 +660,39 @@ func TestCreateDatabaseReplica_EmptyPrimaryID(t *testing.T) {
 	c := New("http://localhost/api", "tok", 10*time.Second, false)
 	if _, err := c.CreateDatabaseReplica(context.Background(), "", map[string]any{"db_plan_id": "p"}); err == nil {
 		t.Fatal("CreateDatabaseReplica: expected error for empty primary id, got nil")
+	}
+}
+
+// TestDeleteManagedDatabaseWithBackups pins the 3.4.3 delete_backups body field
+// (sent only when true) and the returned backups object.
+func TestDeleteManagedDatabaseWithBackups(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		flag bool
+	}{{"keep", false}, {"delete", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotBody string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				gotBody = string(b)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"success":true,"backups":{"deleted":true,"remaining":0}}`))
+			}))
+			defer srv.Close()
+			c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+			backups, err := c.DeleteManagedDatabaseWithBackups(context.Background(), "db-1", tc.flag)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.flag && !strings.Contains(gotBody, `"delete_backups":true`) {
+				t.Errorf("body = %q, want delete_backups true", gotBody)
+			}
+			if !tc.flag && strings.Contains(gotBody, "delete_backups") {
+				t.Errorf("body = %q, want no delete_backups", gotBody)
+			}
+			if backups["deleted"] != true {
+				t.Errorf("backups = %v", backups)
+			}
+		})
 	}
 }
