@@ -99,6 +99,10 @@ type managedDatabaseModel struct {
 	ResetPassword  types.String `tfsdk:"reset_password"`
 	ResyncReplicas types.String `tfsdk:"resync_replicas"`
 
+	// DeleteBackups is a delete-time option only: it is sent as delete_backups
+	// on DELETE /database/{id} and is never read back from the API.
+	DeleteBackups types.Bool `tfsdk:"delete_backups"`
+
 	// Computed read-only.
 	Status            types.String `tfsdk:"status"`
 	Host              types.String `tfsdk:"host"`
@@ -261,6 +265,15 @@ func (r *managedDatabaseResource) Schema(ctx context.Context, _ resource.SchemaR
 					"\"active\" - a rejection (not a primary, not active, no eligible replicas) surfaces as " +
 					"an error. Its actual value is arbitrary - use a timestamp or version string to force a " +
 					"resync. Not returned by the API.",
+			},
+			"delete_backups": schema.BoolAttribute{
+				Optional: true,
+				Description: "Delete-time option, default false. When true, destroying this resource also deletes the " +
+					"database's backups (objects, point-in-time archive and records) once the database is gone; " +
+					"when false the backups are kept and listed under the account's deleted-database backups. " +
+					"The value is read from state at destroy time, so apply it before running destroy. A backup " +
+					"destination that refuses the removal never fails the destroy; retention finishes the removal. " +
+					"Not returned by the API and not used on create or update.",
 			},
 			// status is SERVER-MUTABLE (deploying → active → suspended/error/destroying):
 			// per the golden guardrail, do NOT attach UseStateForUnknown - that would copy
@@ -636,7 +649,7 @@ func (r *managedDatabaseResource) Delete(ctx context.Context, req resource.Delet
 	}
 
 	id := state.ID.ValueString()
-	if err := r.client.DeleteManagedDatabase(ctx, id); err != nil {
+	if _, err := r.client.DeleteManagedDatabaseWithBackups(ctx, id, state.DeleteBackups.ValueBool()); err != nil {
 		resp.Diagnostics.Append(diagFromErr("Error deleting managed database", err))
 		return
 	}
@@ -711,6 +724,7 @@ func managedDatabaseStateFromAPI(obj map[string]any, prior managedDatabaseModel)
 		// Write-only triggers - never in SHOW; preserve prior verbatim.
 		ResetPassword:  prior.ResetPassword,
 		ResyncReplicas: prior.ResyncReplicas,
+		DeleteBackups:  prior.DeleteBackups,
 
 		// Computed read-only.
 		Status:   stringFromAPI(obj, "status", prior.Status),

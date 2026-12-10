@@ -91,6 +91,7 @@ output "db_last_error" {
 
 ### Optional
 
+- `delete_backups` (Boolean) Delete-time option, default false. When true, destroying this resource also deletes the database's backups (objects, point-in-time archive and records) once the database is gone; when false the backups are kept and listed under the account's deleted-database backups. The value is read from state at destroy time, so apply it before running destroy. A backup destination that refuses the removal never fails the destroy; retention finishes the removal. Not returned by the API and not used on create or update.
 - `hypervisor_group_id` (String, Deprecated) Optional UUID of the location (hypervisor group). When omitted it is derived from the VPC and returned by the API. Immutable; changing it forces a new resource.
 - `location_id` (String) Optional UUID of the location (hypervisor group). When omitted it is derived from the VPC and returned by the API. Immutable; changing it forces a new resource. Canonical replacement for hypervisor_group_id; the two are mutually exclusive.
 - `parameter_group_id` (String) Optional UUID of one of your parameter groups (iaas_db_parameter_group) with the same engine as the database. It is applied at create (POST /databases accepts parameter_group_id) and can be changed in place later (PATCH /database/{id}/parameter-group). The API answers 404 for an unknown or foreign group and 422 for an engine mismatch. Detaching is not supported by the API: removing the argument from configuration leaves the applied group in place.

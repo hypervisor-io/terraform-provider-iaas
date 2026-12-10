@@ -164,6 +164,28 @@ func (c *Client) DeleteManagedDatabase(ctx context.Context, id string) error {
 	return c.doVoid(ctx, "DELETE", "/database/"+url.PathEscape(id), nil)
 }
 
+// DeleteManagedDatabaseWithBackups is DeleteManagedDatabase with the optional
+// delete_backups body field (3.4.3): true also deletes the database's backups
+// once the VM is gone; false (the default) keeps them. The field is omitted
+// when false so the request is identical to a plain delete. It returns the
+// answer's "backups" object ({deleted, remaining, reason?}) when the answer
+// carries one, else nil.
+func (c *Client) DeleteManagedDatabaseWithBackups(ctx context.Context, id string, deleteBackups bool) (map[string]any, error) {
+	if id == "" {
+		return nil, fmt.Errorf("DeleteManagedDatabase: empty id")
+	}
+	var body any
+	if deleteBackups {
+		body = map[string]any{"delete_backups": true}
+	}
+	top, err := c.doItem(ctx, "DELETE", "/database/"+url.PathEscape(id), body, "")
+	if err != nil {
+		return nil, err
+	}
+	backups, _ := top["backups"].(map[string]any)
+	return backups, nil
+}
+
 // ResizeManagedDatabase changes the plan of a managed database in place via PATCH
 // /database/{id}/resize {db_plan_id}. The controller updates db_plan_id on the row
 // (and the backing instance) and dispatches a fire-and-forget configure task, so
