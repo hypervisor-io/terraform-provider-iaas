@@ -993,6 +993,7 @@
       "method": "DELETE",
       "path": "/api/v1/database/{api_managed_database}",
       "surface": "admin",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). New optional body field delete_backups (boolean, default false): also delete the database's backups (objects, point-in-time archive, records) once the VM is gone. The answer then carries backups:{deleted:boolean, remaining:integer, reason?:backup_storage_refused|backup_in_progress|backup_in_use_by_restore|backup_destination_unavailable|archive_prefix_shared|backup_purge_queued}; a refusing backup destination never fails the delete, retention finishes the removal. Without it the backups are kept and listed under /api/deleted-database-backups. The database status after a finished delete is the terminal value deleted (it stayed destroying before).",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -2683,6 +2684,7 @@
       "method": "POST",
       "path": "/api/v1/hypervisors",
       "surface": "admin",
+      "contract_notes": "NT2-D-343: enrol_code is required for a KVM node unless allow_legacy_enrol is true (an agent older than 3.4.3); the code is printed by vcli node:enrol-code on the node; with neither the call is refused 422 reason enrol_code_required before the node is contacted; typed refusals: 422 enrol_code_invalid, enrol_proof_invalid, enrol_code_missing_on_node, enrol_code_required; 409 node_enrol_unsupported, link_channel_mismatch (nothing was linked) and link_channel_mismatch_after_link (the node may be linked but the panel refused its answer; release it on the node and enrol again); 502 link_answer_invalid; 429 enrol_rate_limited (with a Retry-After header and retry_after seconds, 2 to 60); the code is a secret, never stored, logged or returned, and a node answers 'already linked' as before",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints, including optional backup_storage_id destination assignment and the required hypervisor_group_id; creation returns data.hypervisor_id as a named scalar; KVM link failures create no record: 409 node_already_linked with optional data.linked_panel_ip (strictly validated IP), 502 node_link_refused for other refusals, malformed or non-2xx answers, 503 node_unreachable for transport failure; messages are fixed; successful linkage keeps the row and warns if the first configuration push fails"
@@ -3039,7 +3041,7 @@
       "method": "GET",
       "path": "/api/v1/instance/{instanceId}",
       "surface": "admin",
-      "contract_notes": "Response contract pinned by tests/Feature/UserApi/InstancePayloadContractTest (nested key structure, INSTANCE-PAYLOAD-CONTRACT). Additive response fields, no request change: every ips[] entry and primary_public_ip carries convergence {state, reason} (nullable; see public_ip_convergence_contract); the embedded hypervisor object carries the Proxmox TLS trust fields api_host, tls_mode, tls_pin_source, tls_pinned_at, tls_notice, tls_notice_at (null on KVM); hypervisor.group carries the operator fields vxlan_transition and vpc_bum_limit_pps. Admin-only: none of the hypervisor or group fields exist on the user payload (a test lists them as never-present). The OpenTofu provider does not model admin endpoints and the MCP tool passes the raw response through, so neither needs a change. DESTROY-RETRY: the instance object gains delete_state (null, deleting, failed), delete_error (a plain sentence, only when failed), delete_reason (typed code of a failed delete) and delete_attempts (how many times the panel asked the node); see the delete endpoint for the meaning. Additive. While delete_state is deleting, task_running is true. The same keys are on the instance list. SMTP-BLOCK (documentation and behaviour, no path or verb changed): `enable_smtp` (null follows the owner account, 0 blocks outbound mail, 1 allows it) and the read-only `enable_smtp_effective` (the resolved 0/1) are described on this route. While mail is blocked the instance cannot open outbound TCP connections to the ports of the operator list (setting smtp_block_ports, default 25), over IPv4 and IPv6, ahead of every security group rule; the value is kept across reinstall, restore in place, restore into a new instance, migration and plan change; a change reaches a running instance within seconds. The OpenTofu provider and the MCP server neither send nor read enable_smtp (no reference in either repository); nothing to change there. `state_freshness` (string: `fresh`, `stale` or `unknown`) says how current the reported power state `status` is, next to `state_seen_at` (when this instance was last confirmed by its node). `fresh`: the node is reporting and this instance was confirmed within the last 90 seconds. `stale`: the node is up and reported within the last 6 minutes but this instance was last confirmed more than 90 seconds ago. `unknown`: no node can be resolved, the node is down or has not reported for 6 minutes, or the instance was never polled (`state_seen_at` empty); do not trust running or stopped then. Informational: a request is never refused because of it.",
+      "contract_notes": "Response contract pinned by tests/Feature/UserApi/InstancePayloadContractTest (nested key structure, INSTANCE-PAYLOAD-CONTRACT). Additive response fields, no request change: every ips[] entry and primary_public_ip carries convergence {state, reason} (nullable; see public_ip_convergence_contract); the embedded hypervisor object carries the Proxmox TLS trust fields api_host, tls_mode, tls_pin_source, tls_pinned_at, tls_notice, tls_notice_at (null on KVM); hypervisor.group carries the operator fields vxlan_transition and vpc_bum_limit_pps. NT2-D-FU-343 (response field removed): the embedded hypervisor object no longer returns security_posture (the node's reported trust block); the OpenTofu provider and the MCP server read no hypervisor field of this response. Admin-only: none of the hypervisor or group fields exist on the user payload (a test lists them as never-present). The OpenTofu provider does not model admin endpoints and the MCP tool passes the raw response through, so neither needs a change. DESTROY-RETRY: the instance object gains delete_state (null, deleting, failed), delete_error (a plain sentence, only when failed), delete_reason (typed code of a failed delete) and delete_attempts (how many times the panel asked the node); see the delete endpoint for the meaning. Additive. While delete_state is deleting, task_running is true. The same keys are on the instance list. SMTP-BLOCK (documentation and behaviour, no path or verb changed): `enable_smtp` (null follows the owner account, 0 blocks outbound mail, 1 allows it) and the read-only `enable_smtp_effective` (the resolved 0/1) are described on this route. While mail is blocked the instance cannot open outbound TCP connections to the ports of the operator list (setting smtp_block_ports, default 25), over IPv4 and IPv6, ahead of every security group rule; the value is kept across reinstall, restore in place, restore into a new instance, migration and plan change; a change reaches a running instance within seconds. The OpenTofu provider and the MCP server neither send nor read enable_smtp (no reference in either repository); nothing to change there. `state_freshness` (string: `fresh`, `stale` or `unknown`) says how current the reported power state `status` is, next to `state_seen_at` (when this instance was last confirmed by its node). `fresh`: the node is reporting and this instance was confirmed within the last 90 seconds. `stale`: the node is up and reported within the last 6 minutes but this instance was last confirmed more than 90 seconds ago. `unknown`: no node can be resolved, the node is down or has not reported for 6 minutes, or the instance was never polled (`state_seen_at` empty); do not trust running or stopped then. Informational: a request is never refused because of it.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -4117,7 +4119,7 @@
       "method": "GET",
       "path": "/api/v1/instances",
       "surface": "admin",
-      "contract_notes": "Response contract pinned by tests/Feature/UserApi/InstancePayloadContractTest (nested key structure, INSTANCE-PAYLOAD-CONTRACT). Additive response fields, no request change: every ips[] entry and primary_public_ip carries convergence {state, reason} (nullable; see public_ip_convergence_contract); the embedded hypervisor object carries the Proxmox TLS trust fields api_host, tls_mode, tls_pin_source, tls_pinned_at, tls_notice, tls_notice_at (null on KVM); hypervisor.group carries the operator fields vxlan_transition and vpc_bum_limit_pps. Admin-only: none of the hypervisor or group fields exist on the user payload (a test lists them as never-present). The OpenTofu provider does not model admin endpoints and the MCP tool passes the raw response through, so neither needs a change. `state_freshness` (string: `fresh`, `stale` or `unknown`) says how current the reported power state `status` is, next to `state_seen_at` (when this instance was last confirmed by its node). `fresh`: the node is reporting and this instance was confirmed within the last 90 seconds. `stale`: the node is up and reported within the last 6 minutes but this instance was last confirmed more than 90 seconds ago. `unknown`: no node can be resolved, the node is down or has not reported for 6 minutes, or the instance was never polled (`state_seen_at` empty); do not trust running or stopped then. Informational: a request is never refused because of it.",
+      "contract_notes": "Response contract pinned by tests/Feature/UserApi/InstancePayloadContractTest (nested key structure, INSTANCE-PAYLOAD-CONTRACT). Additive response fields, no request change: every ips[] entry and primary_public_ip carries convergence {state, reason} (nullable; see public_ip_convergence_contract); the embedded hypervisor object carries the Proxmox TLS trust fields api_host, tls_mode, tls_pin_source, tls_pinned_at, tls_notice, tls_notice_at (null on KVM); hypervisor.group carries the operator fields vxlan_transition and vpc_bum_limit_pps. NT2-D-FU-343 (response field removed): the embedded hypervisor object no longer returns security_posture (the node's reported trust block); the OpenTofu provider and the MCP server read no hypervisor field of this response. Admin-only: none of the hypervisor or group fields exist on the user payload (a test lists them as never-present). The OpenTofu provider does not model admin endpoints and the MCP tool passes the raw response through, so neither needs a change. `state_freshness` (string: `fresh`, `stale` or `unknown`) says how current the reported power state `status` is, next to `state_seen_at` (when this instance was last confirmed by its node). `fresh`: the node is reporting and this instance was confirmed within the last 90 seconds. `stale`: the node is up and reported within the last 6 minutes but this instance was last confirmed more than 90 seconds ago. `unknown`: no node can be resolved, the node is down or has not reported for 6 minutes, or the instance was never polled (`state_seen_at` empty); do not trust running or stopped then. Informational: a request is never refused because of it.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -6432,6 +6434,7 @@
       "method": "POST",
       "path": "/api/v1/security-group/{securityGroupId}/rules",
       "surface": "admin",
+      "contract_notes": "SG-FAMILY-343: every refusal of the service (a CIDR whose family differs from ip_version, a port outside 1 to 65535, foreign or unknown source, inverted ports, duplicate) now answers 422 success:false with message and errors (before: HTTP 400 {error}); the family mismatch also carries reason ip_version_cidr_mismatch. A saved rule whose node push failed still answers 200 with warning config_push_failed.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -9328,7 +9331,7 @@
       "method": "POST",
       "path": "/api/cloud-service/instances",
       "surface": "user",
-      "contract_notes": "A refusal that is about one field also names it under errors, additive: reason location_unavailable or region_disabled answers errors.location_id, reason storage_backend_not_offered answers errors.plan_id (each with the same sentence as message), so a form can show it under the field. Status, reason and message are unchanged. 409 address_reservation_busy with success:false, reason and message and a Retry-After: 1 header when the addresses cannot be reserved because another request is reserving from the same pool at the same moment and the database kept reporting a concurrency conflict after three short retries; nothing is created (no instance, address, billing row or task), repeat the same request after the wait. A database failure never returns SQL text, table or database names: 500 database_error, or 409 concurrent_update_retry for a retryable concurrency conflict, with a fixed sentence. Hostname is checked as a host name (RFC 1123) wherever it is accepted: letters, digits and hyphens, dots between labels, each label 1-63 characters, no hyphen at the start or end of a label, 253 characters in all; upper case and a single label are accepted, an underscore or any other character is not, and one trailing dot is accepted and removed. A refused value answers 422 with reason invalid_hostname and errors.hostname (the set-hostname endpoint answers its standard 422 with message and errors). A hostname equal to the one already stored is always accepted. Before this a value the guest cannot use (for example one with a semicolon) was stored and the guest kept its image default name. No request or response field changed; the OpenTofu provider and MCP server send the value unchanged and need no change. Placement refusals (3389 REFUSAL-REASON): a create that no server can take answers 422 with success:false, message and the existing reason (unchanged: no_capacity, storage_backend_not_offered, ipv4_not_available and the others); the message is now one true sentence of a closed set instead of the capacity sentence for every cause: the location cannot take new instances right now (no server, or every server down, in maintenance, locked, closed to deployments or at its licence or instance limit), the plan is not available in this location (no server offers its storage, or the placement policy left none), or a real shortage of free resources on available servers (the capacity sentence, only for this). Additive field detail_reason (location_unavailable, plan_not_available or no_capacity) is present only when the sentence is more specific than reason, so an answer that did not change stays byte for byte the same; read detail_reason when present, otherwise reason. Successful creates are unchanged. The OpenTofu provider and the MCP server show the message text unchanged and need no change. Documentation only (SMTP-BLOCK): the description now lists 409 concurrent_update_retry (Retry-After: 1; the request changed nothing before the answer, repeat after the wait) and both API introductions carry an 'Answers any write route can give' section for concurrent_update_retry and address_reservation_busy. No field changed. SEC-TENANT-1: image_id must be an image the account may deploy (its own image, an enabled public catalogue image, or an image of the chosen plan's media groups) and iso_id an ISO it may use; otherwise 422 with reason image_not_available or iso_not_available and errors.image_id or errors.iso_id, before anything is reserved. No field changed; the OpenTofu provider and MCP server send the values unchanged and need no change. Optional Idempotency-Key header (idempotency.strict, 3397): same key + same body within 24 h replays the first 2xx answer (Idempotent-Replayed: true; the stored answer is encrypted) and creates no second instance and no second charge; same key + different body is 422 idempotency_key_reused; same key while the first request still runs is 409 idempotency_in_progress with Retry-After 5; a non-2xx answer releases the key; a 200 answer whose body says success:false (an untyped refusal) also releases the key; the key is scoped to the authenticated user (token owner, a team member has their own) and the route; the record is kept in the cache store only, so a cache flush (the panel update runs cache:clear) or an eviction between the first request and the retry drops it and the retry runs as a new request; no header = unchanged behaviour. The OpenTofu provider and the MCP server send a key on every create. CLOUD-DRIVE-GATE: a host that reported (heartbeat) it cannot prepare the cloud-init disk this guest needs is refused with 409 {success:false, reason:node_cloud_drive_unavailable, message:'This server cannot be set up right now. Contact support.'} before anything is created, written or sent; automatic placement skips such hosts, and a host that does not report the capability (older agent) is never refused. Additive typed 409; no request or response field changed, so the OpenTofu provider and MCP server need no change (they pass the reason and message through).",
+      "contract_notes": "A refusal that is about one field also names it under errors, additive: reason location_unavailable or region_disabled answers errors.location_id, reason storage_backend_not_offered answers errors.plan_id (each with the same sentence as message), so a form can show it under the field. Status, reason and message are unchanged. 409 address_reservation_busy with success:false, reason and message and a Retry-After: 1 header when the addresses cannot be reserved because another request is reserving from the same pool at the same moment and the database kept reporting a concurrency conflict after three short retries; nothing is created (no instance, address, billing row or task), repeat the same request after the wait. A database failure never returns SQL text, table or database names: 500 database_error, or 409 concurrent_update_retry for a retryable concurrency conflict, with a fixed sentence. Hostname is checked as a host name (RFC 1123) wherever it is accepted: letters, digits and hyphens, dots between labels, each label 1-63 characters, no hyphen at the start or end of a label, 253 characters in all; upper case and a single label are accepted, an underscore or any other character is not, and one trailing dot is accepted and removed. A refused value answers 422 with reason invalid_hostname and errors.hostname (the set-hostname endpoint answers its standard 422 with message and errors). A hostname equal to the one already stored is always accepted. Before this a value the guest cannot use (for example one with a semicolon) was stored and the guest kept its image default name. No request or response field changed; the OpenTofu provider and MCP server send the value unchanged and need no change. Placement refusals (3389 REFUSAL-REASON): a create that no server can take answers 422 with success:false, message and the existing reason (unchanged: no_capacity, storage_backend_not_offered, ipv4_not_available and the others); the message is now one true sentence of a closed set instead of the capacity sentence for every cause: the location cannot take new instances right now (no server, or every server down, in maintenance, locked, closed to deployments or at its licence or instance limit), the plan is not available in this location (no server offers its storage, or the placement policy left none), or a real shortage of free resources on available servers (the capacity sentence, only for this). Additive field detail_reason (location_unavailable, plan_not_available or no_capacity) is present only when the sentence is more specific than reason, so an answer that did not change stays byte for byte the same; read detail_reason when present, otherwise reason. Successful creates are unchanged. The OpenTofu provider and the MCP server show the message text unchanged and need no change. Documentation only (SMTP-BLOCK): the description now lists 409 concurrent_update_retry (Retry-After: 1; the request changed nothing before the answer, repeat after the wait) and both API introductions carry an 'Answers any write route can give' section for concurrent_update_retry and address_reservation_busy. No field changed. SEC-TENANT-1: image_id must be an image the account may deploy (its own image, an enabled public catalogue image, or an image of the chosen plan's media groups) and iso_id an ISO it may use; otherwise 422 with reason image_not_available or iso_not_available and errors.image_id or errors.iso_id, before anything is reserved. No field changed; the OpenTofu provider and MCP server send the values unchanged and need no change. Optional Idempotency-Key header (idempotency.strict, 3397): same key + same body within 24 h replays the first 2xx answer (Idempotent-Replayed: true; the stored answer is encrypted) and creates no second instance and no second charge; same key + different body is 422 idempotency_key_reused; same key while the first request still runs is 409 idempotency_in_progress with Retry-After 5; a non-2xx answer releases the key; a 200 answer whose body says success:false (an untyped refusal) also releases the key; the key is scoped to the authenticated user (token owner, a team member has their own) and the route; the record is kept in the cache store only, so a cache flush (the panel update runs cache:clear) or an eviction between the first request and the retry drops it and the retry runs as a new request; no header = unchanged behaviour. The OpenTofu provider and the MCP server send a key on every create. CLOUD-DRIVE-GATE: a host that reported (heartbeat) it cannot prepare the cloud-init disk this guest needs is refused with 409 {success:false, reason:node_cloud_drive_unavailable, message:'This server cannot be set up right now. Contact support.'} before anything is created, written or sent; automatic placement skips such hosts, and a host that does not report the capability (older agent) is never refused. Additive typed 409; no request or response field changed, so the OpenTofu provider and MCP server need no change (they pass the reason and message through). IS-BUGS-343 (cloud service create): four refusals that were HTTP 200 with success:false are typed: 422 quota_exceeded (an account quota is used up), 409 account_busy (the quota lock was contended; repeat), 422 vpc_subnet_full (the chosen private subnet has no free address) and 404 not_found (unknown plan, image or other referenced record); each carries success:false, reason and message, and nothing is created. No request or response field changed; the OpenTofu provider and MCP server treat any non-2xx as an error and need no change.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_instance",
@@ -9462,6 +9465,7 @@
       "method": "DELETE",
       "path": "/api/database/{user_dbId}",
       "surface": "user",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). New optional body field delete_backups (boolean, default false): also delete the database's backups (objects, point-in-time archive, records) once the VM is gone. The answer then carries backups:{deleted:boolean, remaining:integer, reason?:backup_storage_refused|backup_in_progress|backup_in_use_by_restore|backup_destination_unavailable|archive_prefix_shared|backup_purge_queued}; a refusing backup destination never fails the delete, retention finishes the removal. Without it the backups are kept and listed under /api/deleted-database-backups. The database status after a finished delete is the terminal value deleted (it stayed destroying before).",
       "opentofu": {
         "status": "covered",
         "type": "iaas_managed_database"
@@ -10779,9 +10783,9 @@
       },
       "mcp": {
         "status": "excluded",
-        "reason": "controller validator/service contract mismatch (validator accepts add/release/swap; the service accepts add/remove/set-primary with an ips[] array). VPC IP add/remove is covered by user.instance_vpc.add_ip / user.instance_vpc.remove_ip"
+        "reason": "imperative action; the request takes action add with ips[] (the ip_id of each held static IP), a customer attaches only held static IPs. VPC IP add/remove is covered by user.instance_vpc.add_ip / user.instance_vpc.remove_ip"
       },
-      "contract_notes": "Customers can only add: action add with ips, a list of address ids (the ip_id of a static IP) that the account holds, unattached and usable at the instance's location; anything else answers 422 ips and nothing changes (all or none). ip_type is still required by the request validator; remove, set-primary, release and swap answer 422. While the node is deleting the instance this answers 409 with reason delete_state (nothing is sent to the node); a failed delete is not refused."
+      "contract_notes": "Customers can only add: action add with ips, a list of address ids (the ip_id of a static IP) that the account holds, unattached and usable at the instance's location; anything else answers 422 ips and nothing changes (all or none). The request validator takes action add and ips (ip_type, ip_id and count are no longer read); remove, set-primary, release and swap answer 422. While the node is deleting the instance this answers 409 with reason delete_state (nothing is sent to the node); a failed delete is not refused."
     },
     {
       "id": "user POST /api/instance/{user_instanceId}/iso/{device}/{action}",
@@ -12513,12 +12517,12 @@
       "opentofu": {
         "status": "excluded",
         "reason": "imperative action, not representable as declarative IaC",
-        "notes": "Success may carry warning and warning_reason \"config_push_failed\" (HTTP 200, success true, the saved rule) when the rule was stored but the configuration push to the node failed; the rule must not be re-posted. Refusals (foreign or unknown remote group or IP set, inverted ports, duplicate) answer 422 with message and errors."
+        "notes": "Success may carry warning and warning_reason \"config_push_failed\" (HTTP 200, success true, the saved rule) when the rule was stored but the configuration push to the node failed; the rule must not be re-posted. Refusals (foreign or unknown remote group or IP set, inverted ports, a port outside 1 to 65535, a CIDR whose address family differs from ip_version, duplicate) answer 422 with message and errors; the family mismatch also carries reason ip_version_cidr_mismatch and errors.ip_version."
       },
       "mcp": {
         "status": "covered",
         "tool": "user.load_balancer.add_security_group_rule",
-        "notes": "Success may carry warning and warning_reason \"config_push_failed\" (HTTP 200, success true, the saved rule) when the rule was stored but the configuration push to the node failed; the rule must not be re-posted. Refusals (foreign or unknown remote group or IP set, inverted ports, duplicate) answer 422 with message and errors."
+        "notes": "Success may carry warning and warning_reason \"config_push_failed\" (HTTP 200, success true, the saved rule) when the rule was stored but the configuration push to the node failed; the rule must not be re-posted. Refusals (foreign or unknown remote group or IP set, inverted ports, a port outside 1 to 65535, a CIDR whose address family differs from ip_version, duplicate) answer 422 with message and errors; the family mismatch also carries reason ip_version_cidr_mismatch and errors.ip_version."
       }
     },
     {
@@ -13239,7 +13243,7 @@
       "method": "POST",
       "path": "/api/microvm/vm/{user_microvm}/terminal",
       "surface": "user",
-      "contract_notes": "Sandbox terminal, mint a terminal token. Body: mode (required, writer or viewer), session (optional, 1-32 of a-z 0-9 _ -, default main), ttl_seconds (optional, 30 to 900, default 300). 200 {success, url (wss node address), token, expires_at, protocol vc-terminal.v1, session, mode, limits:{writers_per_session, viewers_per_session, sessions_per_sandbox, ring_bytes, writer_idle_seconds, detached_seconds}} with Cache-Control no-store. The client opens url and sends the token in its first websocket frame; the node routes are not Master routes and are not covered here. Refusals {success:false, reason, message}: 404 sandbox_not_found, 409 sandbox_paused | sandbox_not_running | sandbox_killed, 422 validation | terminal_disabled (no shell ingress), 429 rate_limited (60 mints a minute per sandbox, Retry-After), 503 node_unsupported (node does not report system.microvm_terminal === true) | node_domain_missing | node_missing | signing_unavailable. Needs microvm.manage. The token is bound to the sandbox's current run and revoked with the API key, the person or the account. Audited as microvm.terminal.mint (session, mode, ttl, credential id; never the token or URL) and in the terminal audit list. MCP: user.microvm.terminal_read mints a viewer token inside the call and reads the node's text tail; interactive typing is not exposed.",
+      "contract_notes": "Sandbox terminal, mint a terminal token. Body: mode (required, writer or viewer), session (optional, 1-32 of a-z 0-9 _ -, default main), ttl_seconds (optional, 30 to 900, default 300). 200 {success, url (wss node address), token, expires_at, protocol vc-terminal.v1, session, mode, limits:{writers_per_session, viewers_per_session, sessions_per_sandbox, ring_bytes, writer_idle_seconds, detached_seconds}} with Cache-Control no-store. The client opens url and sends the token in its first websocket frame; the node routes are not Master routes and are not covered here. Refusals {success:false, reason, message}: 404 sandbox_not_found, 409 sandbox_paused | sandbox_not_running | sandbox_killed, 422 validation | terminal_disabled (no shell ingress), 429 rate_limited (30 mints a minute per sandbox, Retry-After), 503 node_unsupported (node does not report system.microvm_terminal === true) | node_domain_missing | node_missing | signing_unavailable. Needs microvm.manage. The token is bound to the sandbox's current run and revoked with the API key, the person or the account. Audited as microvm.terminal.mint (session, mode, ttl, credential id; never the token or URL) and in the terminal audit list. MCP: user.microvm.terminal_read mints a viewer token inside the call and reads the node's text tail; interactive typing is not exposed.",
       "opentofu": {
         "status": "excluded",
         "reason": "mints a short-lived bearer credential for an interactive terminal stream; no declarative state, and a token in state would be a secret that expires"
@@ -14271,16 +14275,16 @@
       "method": "POST",
       "path": "/api/security-group/{user_sgId}/rules",
       "surface": "user",
-      "contract_notes": "A remote_group_id or ip_set_id that is neither the account's own nor a platform one answers exactly like an unknown id (the same 422 on that field). The provider and the MCP server need no change.",
+      "contract_notes": "A remote_group_id or ip_set_id that is neither the account's own nor a platform one answers exactly like an unknown id (the same 422 on that field). The provider and the MCP server need no change. SG-FAMILY-343: a rule whose CIDR family (a colon means IPv6) differs from ip_version, or a port below 1, is refused with 422 success:false, message, errors.ip_version (or the port field) and reason ip_version_cidr_mismatch for the family case; before, it was stored and froze the instance's chain on KVM nodes. The provider validates the pair at plan time and the MCP tool says so in its description.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_security_group",
-        "notes": "Success may carry warning and warning_reason \"config_push_failed\" (HTTP 200, success true, the saved rule) when the rule was stored but the configuration push to the node failed; the rule must not be re-posted. Refusals (foreign or unknown remote group or IP set, inverted ports, duplicate) answer 422 with message and errors."
+        "notes": "Success may carry warning and warning_reason \"config_push_failed\" (HTTP 200, success true, the saved rule) when the rule was stored but the configuration push to the node failed; the rule must not be re-posted. Refusals (foreign or unknown remote group or IP set, inverted ports, a port outside 1 to 65535, a CIDR whose address family differs from ip_version, duplicate) answer 422 with message and errors; the family mismatch also carries reason ip_version_cidr_mismatch and errors.ip_version."
       },
       "mcp": {
         "status": "covered",
         "tool": "user.security_group.add_rule",
-        "notes": "Success may carry warning and warning_reason \"config_push_failed\" (HTTP 200, success true, the saved rule) when the rule was stored but the configuration push to the node failed; the rule must not be re-posted. Refusals (foreign or unknown remote group or IP set, inverted ports, duplicate) answer 422 with message and errors."
+        "notes": "Success may carry warning and warning_reason \"config_push_failed\" (HTTP 200, success true, the saved rule) when the rule was stored but the configuration push to the node failed; the rule must not be re-posted. Refusals (foreign or unknown remote group or IP set, inverted ports, a port outside 1 to 65535, a CIDR whose address family differs from ip_version, duplicate) answer 422 with message and errors; the family mismatch also carries reason ip_version_cidr_mismatch and errors.ip_version."
       }
     },
     {
@@ -16239,6 +16243,51 @@
       }
     },
     {
+      "id": "user GET /api/deleted-database-backups",
+      "method": "GET",
+      "path": "/api/deleted-database-backups",
+      "surface": "user",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Lists the backups of managed databases the account deleted without deleting their backups. Query: database_id (optional), page, per_page. Answer {success, data:[{id, database_id, database_name, engine, engine_version, database_deleted_at, policy_id, backup_type, status, size_bytes, encrypted, created_at, restorable}], meta:{current_page,last_page,per_page,total}}; no object key or path. A backup of another account, or of a live database, is never listed.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative operation on backups of an already-deleted database, not a declarative resource lifecycle; the delete_backups choice at database destroy is modelled on iaas_managed_database"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.deleted_database_backup.list"
+      }
+    },
+    {
+      "id": "user DELETE /api/deleted-database-backups/{user_deletedDbBackupId}",
+      "method": "DELETE",
+      "path": "/api/deleted-database-backups/{user_deletedDbBackupId}",
+      "surface": "user",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Deletes one backup of a deleted database and its object; a full takes its dependent incrementals and, as the last full, the point-in-time archive. 404 not_found for an unknown backup, another account's backup and a backup of a live database alike; 409 backup_has_dependents, backup_in_progress, backup_in_use_by_restore.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative operation on backups of an already-deleted database, not a declarative resource lifecycle; the delete_backups choice at database destroy is modelled on iaas_managed_database"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.deleted_database_backup.delete"
+      }
+    },
+    {
+      "id": "user POST /api/deleted-database-backups/{user_deletedDbBackupId}/restore-to-new",
+      "method": "POST",
+      "path": "/api/deleted-database-backups/{user_deletedDbBackupId}/restore-to-new",
+      "surface": "user",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Restores a backup of a deleted database into a NEW database; the backup id is the path, body is optional name, db_plan_id, vpc_id, vpc_subnet_id (a point in time is not offered). Same 202 answer, refusals and billing-at-activation as POST /api/database/{id}/restore-to-new; 404 not_found for another account's backup and a backup of a live database.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "imperative operation on backups of an already-deleted database, not a declarative resource lifecycle; the delete_backups choice at database destroy is modelled on iaas_managed_database"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.deleted_database_backup.restore_to_new"
+      }
+    },
+    {
       "id": "admin GET /api/v1/microvm/connector/{microvmConnectorId}",
       "method": "GET",
       "path": "/api/v1/microvm/connector/{microvmConnectorId}",
@@ -17359,6 +17408,51 @@
       "method": "PUT",
       "path": "/api/v1/microvm/pool/policy/{microvmPoolPolicyId}",
       "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin GET /api/v1/deleted-database-backups",
+      "method": "GET",
+      "path": "/api/v1/deleted-database-backups",
+      "surface": "admin",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Same rows as the user list across accounts, plus user_id in each row; query user_id and database_id filter.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase"
+      }
+    },
+    {
+      "id": "admin DELETE /api/v1/deleted-database-backups/{api_deleted_db_backup}",
+      "method": "DELETE",
+      "path": "/api/v1/deleted-database-backups/{api_deleted_db_backup}",
+      "surface": "admin",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Deletes one backup of a deleted database and its object; a full takes its dependent incrementals and, as the last full, the point-in-time archive. 404 not_found for an unknown backup, another account's backup and a backup of a live database alike; 409 backup_has_dependents, backup_in_progress, backup_in_use_by_restore.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "destructive/irreversible admin op excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/deleted-database-backups/{api_deleted_db_backup}/restore-to-new",
+      "method": "POST",
+      "path": "/api/v1/deleted-database-backups/{api_deleted_db_backup}/restore-to-new",
+      "surface": "admin",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Restores a backup of a deleted database into a NEW database; the backup id is the path, body is optional name, db_plan_id, vpc_id, vpc_subnet_id (a point in time is not offered). Same 202 answer, refusals and billing-at-activation as POST /api/database/{id}/restore-to-new; 404 not_found for another account's backup and a backup of a live database. Optional Idempotency-Key.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
