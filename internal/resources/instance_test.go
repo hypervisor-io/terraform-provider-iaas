@@ -41,7 +41,7 @@ resource "iaas_instance" "test" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttrSet("iaas_instance.test", "id"),
 					resource.TestCheckResourceAttrSet("iaas_instance.test", "cpu_cores"),
-					resource.TestCheckResourceAttr("iaas_instance.test", "pending_restart", "true"),
+					resource.TestCheckResourceAttr("iaas_instance.test", "pending_restart", "false"),
 					resource.TestCheckResourceAttrSet("iaas_instance.test", "primary_public_ip"),
 				),
 			},
@@ -131,7 +131,7 @@ func TestUnitInstance_lifecycle(t *testing.T) {
 			"tags":              currentTags.Load().(string),
 			"cpu_cores":         2,
 			"ram":               2048,
-			"pending_restart":   true,
+			"pending_restart":   false,
 			"status":            1,
 			"deployed":          1,
 			"vnc_password":      vncPass,

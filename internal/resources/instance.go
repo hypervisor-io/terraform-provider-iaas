@@ -819,7 +819,7 @@ func instanceStateFromAPI(obj map[string]any, prior instanceModel) instanceModel
 		// Computed read-only.
 		CPUCores:         int64FromAPI(obj, "cpu_cores", prior.CPUCores),
 		RAM:              int64FromAPI(obj, "ram", prior.RAM),
-		PendingRestart:   boolFromIntAPI(obj, "pending_restart", prior.PendingRestart),
+		PendingRestart:   pendingRestartFromAPI(obj, prior.PendingRestart),
 		Deployed:         boolFromIntAPI(obj, "deployed", prior.Deployed),
 		Status:           int64FromAPI(obj, "status", prior.Status),
 		PrimaryPublicIP:  nestedStringFromAPI(obj, "primary_public_ip", "ip", prior.PrimaryPublicIP),
@@ -1069,4 +1069,14 @@ func instanceInputDiags(summary string, err error, fields ...string) diag.Diagno
 	}
 	out.Append(diagFromErr(summary, err))
 	return out
+}
+
+// pendingRestartFromAPI reads pending_restart; a panel from before the field does not send it, so an unknown or
+// null prior (every create and update plan) becomes false instead of an unknown value after apply.
+func pendingRestartFromAPI(obj map[string]any, prior types.Bool) types.Bool {
+	v := boolFromIntAPI(obj, "pending_restart", prior)
+	if v.IsUnknown() || v.IsNull() {
+		return types.BoolValue(false)
+	}
+	return v
 }
