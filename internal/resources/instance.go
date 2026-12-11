@@ -121,6 +121,7 @@ type instanceModel struct {
 	// Computed read-only.
 	CPUCores         types.Int64  `tfsdk:"cpu_cores"`
 	RAM              types.Int64  `tfsdk:"ram"`
+	PendingRestart   types.Bool   `tfsdk:"pending_restart"`
 	Deployed         types.Bool   `tfsdk:"deployed"`
 	Status           types.Int64  `tfsdk:"status"`
 	PrimaryPublicIP  types.String `tfsdk:"primary_public_ip"`
@@ -291,7 +292,7 @@ func (r *instanceResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 			},
 			"cpu_cores": schema.Int64Attribute{
 				Computed:    true,
-				Description: "Number of vCPU cores, derived from the plan. Stable after create.",
+				Description: "Number of vCPU cores: the plan's value unless an operator changed the instance's resources independently of its plan. Read-only here.",
 				// Stable-after-create computed → UseStateForUnknown is safe.
 				PlanModifiers: []planmodifier.Int64{
 					int64planmodifier.UseStateForUnknown(),
@@ -299,10 +300,17 @@ func (r *instanceResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 			},
 			"ram": schema.Int64Attribute{
 				Computed:    true,
-				Description: "RAM in megabytes, derived from the plan. Stable after create.",
+				Description: "RAM in megabytes: the plan's value unless an operator changed the instance's resources independently of its plan. Read-only here.",
 				PlanModifiers: []planmodifier.Int64{
 					int64planmodifier.UseStateForUnknown(),
 				},
+			},
+			// pending_restart is SERVER-MUTABLE (set by a resource change on a running instance, cleared by its
+			// next stop or start): no UseStateForUnknown, so a refresh shows the real value.
+			"pending_restart": schema.BoolAttribute{
+				Computed: true,
+				Description: "True while a RAM, vCPU or CPU-topology change made by an operator waits for the instance's next " +
+					"stop and start to take effect. Server-mutable, read-only here.",
 			},
 			// deployed / status are SERVER-MUTABLE computed fields: a stop, suspend,
 			// or admin action changes them over the instance's life. Per the golden
@@ -811,6 +819,7 @@ func instanceStateFromAPI(obj map[string]any, prior instanceModel) instanceModel
 		// Computed read-only.
 		CPUCores:         int64FromAPI(obj, "cpu_cores", prior.CPUCores),
 		RAM:              int64FromAPI(obj, "ram", prior.RAM),
+		PendingRestart:   boolFromIntAPI(obj, "pending_restart", prior.PendingRestart),
 		Deployed:         boolFromIntAPI(obj, "deployed", prior.Deployed),
 		Status:           int64FromAPI(obj, "status", prior.Status),
 		PrimaryPublicIP:  nestedStringFromAPI(obj, "primary_public_ip", "ip", prior.PrimaryPublicIP),

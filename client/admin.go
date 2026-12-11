@@ -331,6 +331,25 @@ func (c *Client) AdminProcessRdnsRequest(ctx context.Context, id, action, reason
 	return c.doItemWithHeaders(ctx, "POST", "/v1/dns/reverse/request/"+url.PathEscape(id), body, "", idemHeaders(idemKey))
 }
 
+// AdminChangeInstanceResources changes RAM, vCPU, CPU weight, CPU throttle,
+// bandwidth and (sockets, cores, threads together) the CPU topology of an
+// instance independently of its plan (POST /v1/instance/{id}/resources). Only
+// the keys present in fields are sent; an omitted field keeps its value. The
+// answer carries the stored values and pending_restart.
+func (c *Client) AdminChangeInstanceResources(ctx context.Context, id string, fields map[string]int64, idemKey string) (map[string]any, error) {
+	if id == "" {
+		return nil, fmt.Errorf("AdminChangeInstanceResources: empty id")
+	}
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("AdminChangeInstanceResources: no field to change")
+	}
+	body := make(map[string]any, len(fields))
+	for k, v := range fields {
+		body[k] = v
+	}
+	return c.doItemWithHeaders(ctx, "POST", "/v1/instance/"+url.PathEscape(id)+"/resources", body, "data", idemHeaders(idemKey))
+}
+
 // idemHeaders builds the optional Idempotency-Key header map for a mutation. An
 // empty key yields nil (no header). The admin API may not honor it, but sending
 // it is harmless and keeps mutations idempotent where the server does support it.

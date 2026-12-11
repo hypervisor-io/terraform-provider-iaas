@@ -17293,6 +17293,21 @@
       }
     },
     {
+      "id": "admin POST /api/v1/instance/{instanceId}/resources",
+      "method": "POST",
+      "path": "/api/v1/instance/{instanceId}/resources",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints. The instance resource reads the new pending_restart field of the user instance payload as a computed attribute; cpu_cores and ram stay read-only there."
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "admin.instance.change_resources"
+      },
+      "contract_notes": "Any subset of ram, cpu_cores, cpu_units, cpu_throttle, bandwidth and sockets+cores+threads; the plan stays. 409 with reason delete_state, import_not_completed, instance_migrating, forge_active or task_running (nothing written); 503 node_sync_failed when a Proxmox config push failed (change stored). The answer and the instance payload carry pending_restart."
+    },
+    {
       "id": "admin POST /api/v1/database-vm-backups/{svm_backupId}/restore-to-new",
       "method": "POST",
       "path": "/api/v1/database-vm-backups/{svm_backupId}/restore-to-new",
