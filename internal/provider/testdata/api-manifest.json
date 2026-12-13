@@ -5827,7 +5827,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "While the node is deleting the instance this answers 409 with reason delete_state (nothing is sent to the node); a failed delete is not refused."
+      "contract_notes": "While the node is deleting the instance this answers 409 with reason delete_state (nothing is sent to the node); a failed delete is not refused. A stopped-server (cold) migration of an instance with a disk on Ceph storage answers 409 with reason cold_migration_ceph_unsupported before anything is prepared on the destination; a live migration is not refused."
     },
     {
       "id": "admin GET /api/v1/proxmox/node-issues",
