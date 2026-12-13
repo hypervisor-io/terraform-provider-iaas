@@ -1082,6 +1082,7 @@
       "method": "POST",
       "path": "/api/v1/database/{api_managed_database}/restore",
       "surface": "admin",
+      "contract_notes": "DB-BACKUP-SAFETY-344. Refusals are HTTP statuses with success:false, reason and message, never a 200: 409 database_not_active, database_busy, recovery_in_progress, replica_restore_not_supported; 404 backup_not_found (a backup of another database); 422 backup_not_complete, backup_not_restorable (a manual export kept on the database server, or a PostgreSQL incremental marker); 409 backup_policy_required, backup_chain_broken, database_not_ready; 422 restore_not_started when the host refused the restore (nothing changed, safe to retry later); 409 restore_unconfirmed when the host did not answer (it may still start the restore: check the restore task, do not retry blindly). Nothing is started on any other refusal.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -1251,6 +1252,7 @@
       "method": "POST",
       "path": "/api/v1/database/{managedDatabaseId}/restore-pitr",
       "surface": "admin",
+      "contract_notes": "DB-BACKUP-SAFETY-344. Refusals are HTTP statuses with success:false, reason and message: 409 pitr_archive_pruned when retention has removed archive this point in time needs (choose a later time), plus the database_not_active, database_busy, recovery_in_progress and replica_restore_not_supported refusals; 422 restore_not_started when the host refused the restore (nothing changed, safe to retry later); 409 restore_unconfirmed when the host did not answer (it may still start the restore: check the restore task, do not retry blindly). Nothing is started on any other refusal.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -1547,6 +1549,7 @@
       "method": "DELETE",
       "path": "/api/v1/db/backup/{dbBackupId}",
       "surface": "admin",
+      "contract_notes": "DB-BACKUP-SAFETY-344. 409 backup_in_progress while the backup is still being taken (also when a dependent is), 409 backup_not_deletable when the row cannot be claimed, besides backup_has_dependents and backup_in_use_by_restore. A manual export (no policy) is removed as a record only; its dump file stays on the database server.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -3883,11 +3886,11 @@
       "surface": "admin",
       "opentofu": {
         "status": "excluded",
-        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; response carries ws_url (wss, token in the path) and expires_in, failures are typed 409/422/503 with a reason; consumer support parked after release"
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; response carries ws_url (wss, token in the path) and expires_in (an instance with no SSH route answers a console descriptor whose expires_in is 8 seconds; PVE-CONSOLE-DIAL-344), failures are typed 409/422/503 with a reason; consumer support parked after release"
       },
       "mcp": {
         "status": "excluded",
-        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase; response carries ws_url (wss, token in the path) and expires_in, failures are typed 409/422/503 with a reason; consumer support parked after release"
+        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase; response carries ws_url (wss, token in the path) and expires_in (an instance with no SSH route answers a console descriptor whose expires_in is 8 seconds; PVE-CONSOLE-DIAL-344), failures are typed 409/422/503 with a reason; consumer support parked after release"
       }
     },
     {
@@ -5827,7 +5830,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "While the node is deleting the instance this answers 409 with reason delete_state (nothing is sent to the node); a failed delete is not refused. A stopped-server (cold) migration of an instance with a disk on Ceph storage answers 409 with reason cold_migration_ceph_unsupported before anything is prepared on the destination; a live migration is not refused."
+      "contract_notes": "While the node is deleting the instance this answers 409 with reason delete_state (nothing is sent to the node); a failed delete is not refused. A stopped-server (cold) migration of an instance with a disk on Ceph storage answers 409 with reason cold_migration_ceph_unsupported before anything is prepared on the destination; a live migration is not refused. A live migration of an instance with a VPC interface to a node in a different hypervisor group answers 422 with reason live_vpc_cross_group_unsupported (use a cold migration or a node in the same group); a cross-group cold migration of an instance holding more than one VPC address answers 422 with reason vpc_multiple_addresses. Adding a VPC address while the instance is migrating answers 409 with reason instance_migrating."
     },
     {
       "id": "admin GET /api/v1/proxmox/node-issues",
@@ -9627,6 +9630,7 @@
       "method": "POST",
       "path": "/api/database/{user_dbId}/restore",
       "surface": "user",
+      "contract_notes": "DB-BACKUP-SAFETY-344. Refusals are HTTP statuses with success:false, reason and message, never a 200: 409 database_not_active, database_busy, recovery_in_progress, replica_restore_not_supported; 404 backup_not_found (a backup of another database); 422 backup_not_complete, backup_not_restorable (a manual export kept on the database server, or a PostgreSQL incremental marker); 409 backup_policy_required, backup_chain_broken, database_not_ready; 422 restore_not_started when the host refused the restore (nothing changed, safe to retry later); 409 restore_unconfirmed when the host did not answer (it may still start the restore: check the restore task, do not retry blindly). Nothing is started on any other refusal.",
       "opentofu": {
         "status": "excluded",
         "reason": "imperative action, not representable as declarative IaC"
@@ -9641,6 +9645,7 @@
       "method": "POST",
       "path": "/api/database/{user_dbId}/restore-pitr",
       "surface": "user",
+      "contract_notes": "DB-BACKUP-SAFETY-344. Refusals are HTTP statuses with success:false, reason and message: 409 pitr_archive_pruned when retention has removed archive this point in time needs (choose a later time), plus the database_not_active, database_busy, recovery_in_progress and replica_restore_not_supported refusals; 422 restore_not_started when the host refused the restore (nothing changed, safe to retry later); 409 restore_unconfirmed when the host did not answer (it may still start the restore: check the restore task, do not retry blindly). Nothing is started on any other refusal.",
       "opentofu": {
         "status": "excluded",
         "reason": "imperative action, not representable as declarative IaC"
@@ -11090,11 +11095,11 @@
       "surface": "user",
       "opentofu": {
         "status": "excluded",
-        "reason": "ephemeral console/session capability, not declarative IaC; response carries ws_url (wss, token in the path) and expires_in, failures are typed 409/422/503 with a reason; consumer support parked after release"
+        "reason": "ephemeral console/session capability, not declarative IaC; response carries ws_url (wss, token in the path) and expires_in (an instance with no SSH route answers a console descriptor whose expires_in is 8 seconds; PVE-CONSOLE-DIAL-344), failures are typed 409/422/503 with a reason; consumer support parked after release"
       },
       "mcp": {
         "status": "excluded",
-        "reason": "ephemeral console/session capability, not a declarative or AI-management action; response carries ws_url (wss, token in the path) and expires_in, failures are typed 409/422/503 with a reason; consumer support parked after release"
+        "reason": "ephemeral console/session capability, not a declarative or AI-management action; response carries ws_url (wss, token in the path) and expires_in (an instance with no SSH route answers a console descriptor whose expires_in is 8 seconds; PVE-CONSOLE-DIAL-344), failures are typed 409/422/503 with a reason; consumer support parked after release"
       }
     },
     {
@@ -12966,7 +12971,7 @@
       "method": "POST",
       "path": "/api/microvm/vm/{user_microvm}/pause",
       "surface": "user",
-      "contract_notes": "While a snapshot of the sandbox is being taken the node refuses this: 409 {success:false, reason:snapshot_in_progress, retryable:true} with a Retry-After header of 5 seconds; nothing changed, retry in a few seconds.",
+      "contract_notes": "While a snapshot of the sandbox is being taken the node refuses this: 409 {success:false, reason:snapshot_in_progress, retryable:true} with a Retry-After header of 5 seconds; nothing changed, retry in a few seconds. When the location cannot confirm the sandbox has stopped running it answers 409 {success:false, reason:sandbox_busy, message:\"The sandbox is still shutting down. Try again in a moment.\"} (before this it was a 422 with a generic sentence); the sandbox keeps its state, retry in a moment.",
       "opentofu": {
         "status": "excluded",
         "reason": "unified microvm surface: imperative action, not declarative Terraform state; candidate for a later phase"
@@ -12996,6 +13001,7 @@
       "method": "POST",
       "path": "/api/microvm/vm/{user_microvm}/stop",
       "surface": "user",
+      "contract_notes": "When the location cannot confirm the sandbox has stopped running it answers 409 {success:false, reason:sandbox_busy, message:\"The sandbox is still shutting down. Try again in a moment.\"} (before this it was a 422 with a generic sentence); the sandbox keeps its state, nothing is released, retry in a moment.",
       "opentofu": {
         "status": "excluded",
         "reason": "unified microvm surface: imperative action, not declarative Terraform state; candidate for a later phase"
@@ -13305,7 +13311,7 @@
       "method": "DELETE",
       "path": "/api/microvm/vm/{user_microvm}/volume/{user_sandboxVolume}",
       "surface": "user",
-      "contract_notes": "Detach a sandbox volume from a STOPPED sandbox. 200 {success, volume} with status available; repeating it after it succeeded answers 200 again. The volume keeps its data and its node. Needs microvm.manage. 404 sandbox_not_found / volume_not_found; 409 sandbox_state_invalid (running or paused), volume_not_attached (held by another sandbox), volume_busy, volume_node_unavailable.",
+      "contract_notes": "Detach a sandbox volume from a STOPPED sandbox. 200 {success, volume} with status available; repeating it after it succeeded answers 200 again. The volume keeps its data and its node. Needs microvm.manage. 404 sandbox_not_found / volume_not_found; 409 sandbox_state_invalid (running or paused), volume_not_attached (held by another sandbox), volume_busy (also when the location cannot yet confirm the sandbox has stopped running: \"The sandbox is still shutting down. Try again in a moment.\"; before this it was a 502 volume_node_error), volume_node_unavailable.",
       "opentofu": {
         "status": "excluded",
         "reason": "Attach and detach of a sandbox volume are only possible while the sandbox is stopped (a running or paused sandbox keeps its volumes), so a declarative attachment resource would fail on a running sandbox; volumes are attached at create with the volumes list of iaas_microvm (create-time, forces a new sandbox) and listed through the sandbox read. Same precedent as the instance volume attach, which iaas_volume folds into the volume resource."
@@ -13497,6 +13503,7 @@
       "method": "DELETE",
       "path": "/api/networking/db-backup-policy/{user_dbBackupPolicyId}/backup/{user_dbBackupId}",
       "surface": "user",
+      "contract_notes": "DB-BACKUP-SAFETY-344. 409 backup_in_progress while the backup is still being taken (also when a dependent is), 409 backup_not_deletable when the row cannot be claimed, besides backup_has_dependents and backup_in_use_by_restore. A manual export (no policy) is deleted by an administrator only; its dump file stays on the database server.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_db_backup_policy"
