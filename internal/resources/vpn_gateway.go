@@ -443,9 +443,8 @@ func (r *vpnGatewayResource) ImportState(ctx context.Context, req resource.Impor
 //     when present (useful for import refresh), else falls back to prior.
 //   - vpc_subnet_id is WRITE-ONLY (never in SHOW) → always falls back to prior
 //     (preserving the configured value; null on a fresh import until set in HCL).
-//   - public_ip is extracted from the backing instance's primary public IP, which
-//     the SHOW exposes under instance.ips[]; we read a flattened "public_ip" if the
-//     server provides one, else fall back to prior.
+//   - public_ip can be null until assigned. For older servers the public
+//     endpoint is derived from the backing instance when possible.
 func vpnGatewayStateFromAPI(obj map[string]any, prior vpnGatewayModel) vpnGatewayModel {
 	m := vpnGatewayModel{
 		ID:           stringFromAPI(obj, "id", prior.ID),
@@ -466,27 +465,21 @@ func vpnGatewayStateFromAPI(obj map[string]any, prior vpnGatewayModel) vpnGatewa
 	return m
 }
 
-// vpnGatewayPublicIP resolves the gateway's public endpoint IP from the SHOW
-// payload. The controller does not expose a flat "public_ip" scalar on the
-// gateway, so we derive it from the backing instance's interfaces: instance.ips[]
-// holds the assigned IPs, and the public one is the road-warrior endpoint. We
-// pick the first IP whose subnet type is "public" (falling back to the first IP),
-// and finally fall back to the prior value when nothing is resolvable (e.g. a
-// freshly-deploying gateway whose instance has no IPs yet).
+// A flat value, including null, is authoritative. Older panels embed the
+// public address in the backing instance. Never select a private interface.
 func vpnGatewayPublicIP(obj map[string]any, prior types.String) types.String {
-	// Prefer a flat field if the server ever provides one.
-	if v, ok := obj["public_ip"].(string); ok && v != "" {
-		return types.StringValue(v)
+	if value, present := obj["public_ip"]; present {
+		if ip, ok := value.(string); ok && ip != "" {
+			return types.StringValue(ip)
+		}
+		return types.StringNull()
 	}
-	inst, ok := obj["instance"].(map[string]any)
-	if !ok {
-		return prior
+	inst, _ := obj["instance"].(map[string]any)
+	primary, _ := inst["primary_public_ip"].(map[string]any)
+	if ip, ok := primary["ip"].(string); ok && ip != "" {
+		return types.StringValue(ip)
 	}
-	ips, ok := inst["ips"].([]any)
-	if !ok {
-		return prior
-	}
-	var firstIP string
+	ips, _ := inst["ips"].([]any)
 	for _, raw := range ips {
 		ipObj, ok := raw.(map[string]any)
 		if !ok {
@@ -496,17 +489,11 @@ func vpnGatewayPublicIP(obj map[string]any, prior types.String) types.String {
 		if addr == "" {
 			continue
 		}
-		if firstIP == "" {
-			firstIP = addr
-		}
 		if sub, ok := ipObj["subnet"].(map[string]any); ok {
 			if t, _ := sub["type"].(string); t == "public" {
 				return types.StringValue(addr)
 			}
 		}
-	}
-	if firstIP != "" {
-		return types.StringValue(firstIP)
 	}
 	return prior
 }

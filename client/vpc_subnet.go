@@ -92,8 +92,8 @@ func (c *Client) UpdateVPCSubnet(ctx context.Context, vpcID, id string, fields m
 }
 
 // DeleteVPCSubnet deletes a subnet by id under the given VPC. The DELETE route
-// is SINGULAR. A failure is signalled with success:false at HTTP 200 (e.g. an IP
-// in the subnet is still in use), so doVoid checks the flag.
+// returns 409 vpc_subnet_in_use while addresses are assigned. Older panels
+// return HTTP 200 with success:false, so doVoid also checks the flag.
 func (c *Client) DeleteVPCSubnet(ctx context.Context, vpcID, id string) error {
 	if vpcID == "" {
 		return fmt.Errorf("DeleteVPCSubnet: empty vpcID")

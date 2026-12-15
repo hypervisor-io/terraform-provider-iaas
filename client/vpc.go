@@ -14,8 +14,8 @@ import (
 //	SHOW    GET    /vpc/{id}    (singular) → {success,vpc:{...,subnets:[...]}}; 404 when absent
 //	DELETE  DELETE /vpc/{id}    (singular) → 200 {success}; 409 reason vpc_delete_pending
 //	                            or vpc_delete_incomplete while the delete is still
-//	                            finishing (repeat the DELETE); 200 success:false for
-//	                            other refusals (e.g. a subnet in use)
+//	                            finishing (repeat the DELETE), or 409 vpc_in_use
+//	                            before any deletion while addresses remain assigned
 //
 // Notes:
 //   - Create is SYNCHRONOUS and HTTP 200 (not 201). VpcService::store returns the
@@ -43,6 +43,8 @@ import (
 //   - ReasonVpcDeleting: a create that targets a VPC in status "deleting" is
 //     refused. It is permanent for that VPC.
 const (
+	ReasonVpcInUse            = "vpc_in_use"
+	ReasonVpcSubnetInUse      = "vpc_subnet_in_use"
 	ReasonVpcDeletePending    = "vpc_delete_pending"
 	ReasonVpcDeleteIncomplete = "vpc_delete_incomplete"
 	ReasonVpcDeleting         = "vpc_deleting"
@@ -66,9 +68,8 @@ func (c *Client) GetVPC(ctx context.Context, id string) (map[string]any, error) 
 	return c.doItem(ctx, "GET", "/vpc/"+url.PathEscape(id), nil, "vpc")
 }
 
-// DeleteVPC deletes a VPC by id. The DELETE route is singular. A failure is
-// signalled with success:false at HTTP 200 (e.g. a subnet still has used IPs),
-// so doVoid checks the flag.
+// DeleteVPC deletes a VPC by id. A 409 vpc_in_use requires releasing
+// assigned addresses. doVoid also detects legacy HTTP 200 refusals.
 func (c *Client) DeleteVPC(ctx context.Context, id string) error {
 	if id == "" {
 		return fmt.Errorf("DeleteVPC: empty id")
