@@ -11367,7 +11367,7 @@
       "method": "GET",
       "path": "/api/instance/{user_instanceId}/disk-import",
       "surface": "user",
-      "contract_notes": "Customer disk import (VHDX-5): the newest import of a stopped Windows server, with a stage, one sentence, one percentage and the actions offered now. The download link is never returned (source_host is its host only). Excluded: the import is a one-shot imperative action that replaces a disk, not declarative state.",
+      "contract_notes": "Customer disk import (VHDX-5): the newest import of a stopped Windows server, with a stage, one sentence, one percentage and the actions offered now (cancel, keep, revert, reactivate; there is no start action: since 3.4.5 only an administrator starts an import, the customer can only follow one started by support, IMPORT-ADMIN-ONLY). The download link is never returned (source_host is its host only). Excluded: the import is a one-shot imperative action that replaces a disk, not declarative state.",
       "opentofu": {
         "status": "excluded",
         "reason": "status read of an imperative disk import action; not declarative IaC state"
@@ -11375,21 +11375,6 @@
       "mcp": {
         "status": "excluded",
         "reason": "status read of an imperative disk import action; served with the action, not a management tool or resource"
-      }
-    },
-    {
-      "id": "user POST /api/instance/{user_instanceId}/disk-import",
-      "method": "POST",
-      "path": "/api/instance/{user_instanceId}/disk-import",
-      "surface": "user",
-      "contract_notes": "Customer disk import (VHDX-5): replaces the disk of one stopped Windows server with a VHDX, VHD, VMDK or qcow2 file behind an https link, then prepares Windows for its first start. Typed refusals: 409 instance_running, instance_not_stopped, import_in_progress, snapshot_kept, node_not_capable, delete_state, no_public_address, server_setup_unsupported, import_disabled; 422 url_not_https, url_not_allowed, confirm_required, license_not_available, cloudbase_not_available, windows_server_required, node_not_supported; 503 start_failed. Every power, rebuild, delete, plan change, migration, backup and restore endpoint also answers 409 import_in_progress (power starts and resume: import_in_progress or disk_partial) while an import runs on the server; no request or response field changed. The link is never logged or returned. Excluded: imperative and irreversible for the old disk content, so neither the OpenTofu provider nor the MCP server models it.",
-      "opentofu": {
-        "status": "excluded",
-        "reason": "imperative action, not representable as declarative IaC"
-      },
-      "mcp": {
-        "status": "excluded",
-        "reason": "imperative instance lifecycle op deferred to a future power-ops tool phase (v1 MCP is declarative CRUD + safe actions)"
       }
     },
     {
