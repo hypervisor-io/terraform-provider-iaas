@@ -16404,6 +16404,7 @@
     },
     {
       "id": "user GET /api/cli/capabilities",
+      "contract_notes": "features.conditional_tunnel_delete_v1 advertises an atomic X-Expected-Project-ID check on DELETE /api/tunnels/{user_tunnelId}, independent of relay availability.",
       "method": "GET",
       "path": "/api/cli/capabilities",
       "surface": "user",
@@ -16449,7 +16450,7 @@
     {
       "id": "user DELETE /api/tunnels/{user_tunnelId}",
       "note": "A mismatch with optional X-Expected-Project-ID returns 409 project_mismatch before relay revocation. The tunnel is marked revoked and committed first, then the relay lease is dropped; if the relay is unreachable the drop is retried by a queued job and the call still answers revoked.",
-      "contract_notes": "VCCTL-DEVICE-REVOKE: DELETE no longer answers 503 tunnel_relay_unavailable when the relay is down; the tunnel is revoked in the panel and the relay takedown is retried in the background. Switching public tunnels off, removing or deleting the owner of a tunnel also revokes it. Provider and MCP: excluded, no change. A pending relay takedown stays recorded until the relay confirms removal or the lease expires.",
+      "contract_notes": "DELETE enforces X-Expected-Project-ID under lock (409 project_mismatch). The success body includes relay_pending (boolean), true while a relay takedown remains unconfirmed. VCCTL-DEVICE-REVOKE: DELETE no longer answers 503 tunnel_relay_unavailable when the relay is down; the tunnel is revoked in the panel and the relay takedown is retried in the background. Switching public tunnels off, removing or deleting the owner of a tunnel also revokes it. Provider and MCP: excluded, no change. A pending relay takedown stays recorded until the relay confirms removal or the lease expires.",
       "method": "DELETE",
       "path": "/api/tunnels/{user_tunnelId}",
       "surface": "user",
