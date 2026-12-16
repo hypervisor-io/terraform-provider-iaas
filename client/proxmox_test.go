@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -660,9 +661,43 @@ func TestAdminMigrateInstance_Success(t *testing.T) {
 	}
 }
 
+func TestAdminMigrateInstance_OneAttemptOnLostReply(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	c.retryBaseDelay = time.Millisecond
+	if _, err := c.AdminMigrateInstance(context.Background(), "inst-1", map[string]any{"target_node": "node2"}); err == nil || calls.Load() != 1 {
+		t.Fatalf("ambiguous dispatch got %d requests and error %v", calls.Load(), err)
+	}
+	if _, err := c.AdminMigrateInstance(context.Background(), "inst-1", map[string]any{"target_node": "node2", "migration_network": "10.1.0.0/24"}); err == nil || calls.Load() != 1 {
+		t.Fatal("an API token cannot override the cluster migration network")
+	}
+}
+
 func TestAdminMigrateInstance_EmptyID(t *testing.T) {
 	c := New("http://localhost/api", "tok", 10*time.Second, false)
 	if _, err := c.AdminMigrateInstance(context.Background(), "", map[string]any{"target_node": "node2"}); err == nil {
 		t.Fatal("expected error for empty instanceID")
+	}
+}
+
+func TestAdminMigrateInstance_RejectRedirect(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = w.Write([]byte("{\"success\":true}"))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	if _, err := c.AdminMigrateInstance(context.Background(), "inst-1", map[string]any{"target_node": "node2"}); err == nil || calls.Load() != 1 {
+		t.Fatalf("redirected migration got %d calls, error %v", calls.Load(), err)
 	}
 }

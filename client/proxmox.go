@@ -51,6 +51,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 )
 
@@ -277,11 +278,22 @@ func (c *Client) AdminMigratePrecheck(ctx context.Context, instanceID, targetNod
 // AdminMigrateInstance migrates a VM to another node in the same PVE
 // cluster. opts must include "target_node" (InstanceService::
 // proxmoxMigrateAction reads it from the request body) plus any of online,
-// with_local_disks, targetstorage, bwlimit, migration_network,
-// with_conntrack_state.
+// with_local_disks, targetstorage, integer bwlimit and with_conntrack_state.
+// Preserve task_id and pending_reconciliation. A lost acknowledgement may
+// represent an accepted move, so the client must not resubmit it.
 func (c *Client) AdminMigrateInstance(ctx context.Context, instanceID string, opts map[string]any) (map[string]any, error) {
 	if instanceID == "" {
 		return nil, fmt.Errorf("AdminMigrateInstance: empty instance id")
 	}
-	return c.doItem(ctx, "POST", "/v1/instance/"+url.PathEscape(instanceID)+"/proxmox-migrate", opts, "")
+	if _, supplied := opts["migration_network"]; supplied {
+		return nil, fmt.Errorf("AdminMigrateInstance: use the cluster migration network with API tokens")
+	}
+	// A 307/308 also replays the POST. Scope the redirect and retry policy
+	// to this operation without mutating a client shared by other calls.
+	once := *c
+	transport := *c.httpClient
+	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	once.httpClient = &transport
+	once.busyAttempts = 1
+	return once.doItemOnce(ctx, "POST", "/v1/instance/"+url.PathEscape(instanceID)+"/proxmox-migrate", opts, "")
 }
