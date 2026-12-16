@@ -299,6 +299,11 @@ func (c *Client) ToggleDnsRecord(ctx context.Context, zoneID, rsID, recID string
 
 // ── docker deployment control ────────────────────────────────────────────────
 
+// Docker controls preserve typed 409 git_deployment_in_progress while source work
+// is active and 403 insufficient_scope without git_apps:write on a Git source row.
+// Retrying a Git source row through compose returns git_source_retry_unsupported;
+// use the Git application workflow instead. These refusals are never replayed.
+
 func (c *Client) RetryDockerDeployment(ctx context.Context, instanceID, deploymentID string) (map[string]any, error) {
 	return c.doItem(ctx, "POST", inst(instanceID)+"/docker/"+url.PathEscape(deploymentID)+"/retry", nil, "")
 }

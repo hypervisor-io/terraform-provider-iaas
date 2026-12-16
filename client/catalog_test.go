@@ -13,6 +13,25 @@ import (
 // internal/provider which imports internal/client, so importing acctest here
 // would create an import cycle.
 
+func TestImageLocationFilterSurvivesPagination(t *testing.T) {
+	const location = "11111111-1111-4111-8111-111111111111"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/images" || r.URL.Query().Get("location_id") != location {
+			t.Errorf("unexpected image query: %s", r.URL)
+		}
+		if r.URL.Query().Get("page") == "2" {
+			_, _ = w.Write([]byte(`{"current_page":2,"last_page":2,"data":[{"id":"b"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"current_page":1,"last_page":2,"data":[{"id":"a"}]}`))
+	}))
+	defer srv.Close()
+	rows, err := New(srv.URL+"/api", "tok", 10*time.Second, false).ListImagesAtLocation(context.Background(), location)
+	if err != nil || len(rows) != 2 || rows[1]["id"] != "b" {
+		t.Fatalf("scoped list = %v, err = %v", rows, err)
+	}
+}
+
 // TestListLocations_Success verifies GET /cloud-service/locations unwraps the
 // Laravel paginator {data:[...]} (locations are hypervisor groups; name is a
 // slug, display_name human).

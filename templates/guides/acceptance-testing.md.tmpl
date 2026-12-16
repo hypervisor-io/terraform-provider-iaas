@@ -97,7 +97,7 @@ copy the UUID from the panel URL/API.
 | `iaas_microvm_image` | `TestAccMicrovmImage_basic` | `IAAS_TEST_MICROVM_HG_ID` | a MicroVM-enabled location with a healthy builder |
 | `iaas_microvm` | `TestAccMicrovm_basic` | `IAAS_TEST_MICROVM_HG_ID`, `IAAS_TEST_MICROVM_IMAGE_ID` | a MicroVM-enabled location + a ready image visible to the account |
 | `iaas_microvm_connector` | `TestAccMicrovmConnector_basic` | `IAAS_TEST_MICROVM_GITHUB_SOURCE_ID` | an installed owned GitHub App source |
-| `iaas_location` (DS) | `TestAccLocation_basic` | `IAAS_TEST_LOCATION_NAME` | slug or display name of a location |
+| `iaas_location` (DS) | `TestAccLocation_basic` | `IAAS_TEST_LOCATION_NAME` | UUID or exact slug of a location; an exact display name is accepted with a deprecation warning for display-only matches; cross-location identifier/display matches are ambiguous |
 | `iaas_plan` (DS) | `TestAccPlan_basic` | `IAAS_TEST_PLAN_LOCATION_ID`, `IAAS_TEST_PLAN_NAME` | a location UUID + a plan name in it |
 | `iaas_image` (DS) | `TestAccImage_basic` | `IAAS_TEST_IMAGE_NAME` | name of an available image (e.g. `Ubuntu 24.04`) |
 | `iaas_iso` (DS) | `TestAccISO_basic` | `IAAS_TEST_ISO_NAME` | name of an available ISO (e.g. `AlmaLinux 9`) |

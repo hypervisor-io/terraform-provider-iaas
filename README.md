@@ -52,6 +52,12 @@ provider "iaas" {
 Either the attribute or its environment variable must be set for `endpoint` and `token`; the
 environment variable is used as a fallback when the attribute is unset.
 
+## Docker deployments and Git source controls
+
+Docker deployment reads tolerate an omitted `build_log`. Customer logs require current instance manage permission and explicit `git_apps:read` or `git_apps:write`; this provider does not store build logs in resource state. Docker delete and other row controls return `409 git_deployment_in_progress` while source work is active. A token controlling a connected Git source row additionally needs `git_apps:write` or receives `403 insufficient_scope`. Compose retry of those rows returns `409 git_source_retry_unsupported`; deploy through the Git application workflow instead. The client preserves these typed refusals without replaying the mutation, and a refused deletion retains the resource in state.
+
+The eight imperative Git application release and preview endpoints remain explicitly excluded from this declarative provider in the API manifest.
+
 ## Coverage
 
 The provider ships **35 resources** and **10 data sources**, grouped by area below. Every name
@@ -185,6 +191,14 @@ Reference docs are generated via
 [tfplugindocs](https://github.com/hashicorp/terraform-plugin-docs) and committed under `docs/`
 so they can be published to the Terraform / OpenTofu Registry. CI fails if `docs/` drifts from a
 fresh `make docs`.
+
+The focused location regression is `go test ./internal/provider -run '^TestLocationDocsAndChangelog$'`.
+It checks the generated location, Kubernetes region and MicroVM catalog fields and the
+changelog on a plain source snapshot; it needs neither Git metadata nor Git writes.
+Run `make docs` after schema or example changes, then rerun it and compare the
+contents of `docs/` to confirm generation is stable. The mock-backed selector tests
+are `go test ./internal/datasources -run '^TestUnitLocation_'` (OpenTofu or Terraform
+must be on PATH).
 
 ### Local testing with a dev override
 

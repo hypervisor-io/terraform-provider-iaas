@@ -2169,7 +2169,7 @@
       "method": "DELETE",
       "path": "/api/v1/hypervisor/group/{hypervisorGroupId}",
       "surface": "admin",
-      "contract_notes": "A group live volumes use answers 409 reason group_has_volumes, a group that still has hypervisors 409 group_has_hypervisors, each with the count in data. Deleted volumes do not block and release their link. The delete is one transaction, so a refusal leaves the group intact; a database refusal is a typed 409 group_in_use or 500 group_delete_failed. No request field changed; admin endpoint, excluded from the provider and MCP.",
+      "contract_notes": "A group live volumes use answers 409 reason group_has_volumes, a group that still has hypervisors 409 group_has_hypervisors, each with the count in data. Deleted volumes do not block and release their link. The delete is one transaction, so a refusal leaves the group intact; a database refusal is a typed 409 group_in_use or 500 group_delete_failed. No request field changed; admin endpoint, excluded from the provider and MCP. Deleted location slugs remain reserved.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -2198,7 +2198,7 @@
       "method": "PATCH",
       "path": "/api/v1/hypervisor/group/{hypervisorGroupId}",
       "surface": "admin",
-      "contract_notes": "Removing a node: a hypervisors list that omits a current member now moves that node to the system group Unassigned (it used to be refused with 422 hypervisor_requires_group). A node that still has instances, sandboxes or volumes answers 409 reason unassign_needs_confirmation with an affected list (id, name, counts, message) and nothing is written; resend with confirm_unassign true. A node with a migration in flight answers 409 hypervisor_busy. The Unassigned group itself answers 422 unassigned_group_system to every change and 409 on delete. Money limits (one rule for the panel and the API, MoneyRules): natgw_credit_value, natgw_bandwidth_rate and ipv4_credit_value are whole credits 0 to 100000000. A decimal, exponent text such as 1e9, a thousands separator, hex, INF, NAN or padded spaces is refused with 422 and the message names the limit; nothing is rounded or truncated. A value accepted before and inside the range behaves as before. The provider and the MCP server only read these fields. A value equal to the one already stored on the row always passes, so an unchanged form can be saved again; only a change to an out-of-range value is refused. rbd_pbs_backups (boolean, default false) switches backups of Ceph disks to a Proxmox Backup Server for the group; it takes effect only with the install switch and a node that reports it. The provider and the MCP server do not model this endpoint.",
+      "contract_notes": "Removing a node: a hypervisors list that omits a current member now moves that node to the system group Unassigned (it used to be refused with 422 hypervisor_requires_group). A node that still has instances, sandboxes or volumes answers 409 reason unassign_needs_confirmation with an affected list (id, name, counts, message) and nothing is written; resend with confirm_unassign true. A node with a migration in flight answers 409 hypervisor_busy. The Unassigned group itself answers 422 unassigned_group_system to every change and 409 on delete. Money limits (one rule for the panel and the API, MoneyRules): natgw_credit_value, natgw_bandwidth_rate and ipv4_credit_value are whole credits 0 to 100000000. A decimal, exponent text such as 1e9, a thousands separator, hex, INF, NAN or padded spaces is refused with 422 and the message names the limit; nothing is rounded or truncated. A value accepted before and inside the range behaves as before. The provider and the MCP server only read these fields. A value equal to the one already stored on the row always passes, so an unchanged form can be saved again; only a change to an out-of-range value is refused. rbd_pbs_backups (boolean, default false) switches backups of Ceph disks to a Proxmox Backup Server for the group; it takes effect only with the install switch and a node that reports it. The provider and the MCP server do not model this endpoint. UUID-shaped and permanently reserved slugs fail validation with 422. Changing a referenced slug returns 409 location_slug_locked.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; new request fields l2_interface, vxlan_mode, lb_image_id, image_storages and allow_guest_nesting (node security policy, default off) are not modelled"
@@ -2299,7 +2299,7 @@
       "method": "POST",
       "path": "/api/v1/hypervisor/groups",
       "surface": "admin",
-      "contract_notes": "Money limits (one rule for the panel and the API, MoneyRules): natgw_credit_value, natgw_bandwidth_rate and ipv4_credit_value are whole credits 0 to 100000000. A decimal, exponent text such as 1e9, a thousands separator, hex, INF, NAN or padded spaces is refused with 422 and the message names the limit; nothing is rounded or truncated. A value accepted before and inside the range behaves as before. The provider and the MCP server only read these fields. A value equal to the one already stored on the row always passes, so an unchanged form can be saved again; only a change to an out-of-range value is refused.",
+      "contract_notes": "Money limits (one rule for the panel and the API, MoneyRules): natgw_credit_value, natgw_bandwidth_rate and ipv4_credit_value are whole credits 0 to 100000000. A decimal, exponent text such as 1e9, a thousands separator, hex, INF, NAN or padded spaces is refused with 422 and the message names the limit; nothing is rounded or truncated. A value accepted before and inside the range behaves as before. The provider and the MCP server only read these fields. A value equal to the one already stored on the row always passes, so an unchanged form can be saved again; only a change to an out-of-range value is refused. UUID-shaped and permanently reserved slugs fail validation with 422.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; request fields l2_interface, vxlan_mode, lb_image_id, image_storages and allow_guest_nesting (node security policy, default off) are not modelled"
@@ -3307,7 +3307,7 @@
       "method": "GET",
       "path": "/api/v1/instance/{instanceId}/docker",
       "surface": "admin",
-      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change.",
+      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change. Admin deployment lists explicitly retain build_log under the existing admin authorization; the model default now hides build_log on other serialized deployment objects.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -3322,7 +3322,7 @@
       "method": "POST",
       "path": "/api/v1/instance/{instanceId}/docker",
       "surface": "admin",
-      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change. A catalogue deploy while the panel's app catalogue is empty, or names an app the last catalogue refresh listed but has not fetched yet, answers 503 with reason catalog_refreshing and a Retry-After header (nothing is created); 404 'Application not found' only for a slug the filled catalogue does not list.",
+      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change. A catalogue deploy while the panel's app catalogue is empty, or names an app the last catalogue refresh listed but has not fetched yet, answers 503 with reason catalog_refreshing and a Retry-After header (nothing is created); 404 'Application not found' only for a slug the filled catalogue does not list.  Serialized deployment objects omit build_log by default. Read privileged logs through the deployment list or Git release detail with the required permissions.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -3367,7 +3367,7 @@
       "method": "POST",
       "path": "/api/v1/instance/{instanceId}/docker/custom",
       "surface": "admin",
-      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change.",
+      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change.  Serialized deployment objects omit build_log by default. Read privileged logs through the deployment list or Git release detail with the required permissions.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -3397,6 +3397,7 @@
       "method": "DELETE",
       "path": "/api/v1/instance/{instanceId}/docker/{dockerDeploymentId}",
       "surface": "admin",
+      "contract_notes": "Docker retry, check-status, delete and start/stop/restart/remove controls serialize with source work. A held source execution lock, building row or active queued/building release on the instance answers HTTP 409 {success:false,reason:git_deployment_in_progress}; no control side effect occurs.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -3425,6 +3426,7 @@
       "method": "POST",
       "path": "/api/v1/instance/{instanceId}/docker/{dockerDeploymentId}/check-status",
       "surface": "admin",
+      "contract_notes": "Docker retry, check-status, delete and start/stop/restart/remove controls serialize with source work. A held source execution lock, building row or active queued/building release on the instance answers HTTP 409 {success:false,reason:git_deployment_in_progress}; no control side effect occurs.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -3453,6 +3455,7 @@
       "method": "POST",
       "path": "/api/v1/instance/{instanceId}/docker/{dockerDeploymentId}/retry",
       "surface": "admin",
+      "contract_notes": "Docker retry, check-status, delete and start/stop/restart/remove controls serialize with source work. A held source execution lock, building row or active queued/building release on the instance answers HTTP 409 {success:false,reason:git_deployment_in_progress}; no control side effect occurs. Serialized deployment objects omit build_log by default. Read privileged logs through the deployment list or Git release detail with the required permissions. Retrying a connected Git source row through the Docker compose retry path is refused with HTTP 409 git_source_retry_unsupported; use the Git application deploy workflow. Active-work 409 and missing-Git-consent 403 checks take precedence.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -3467,6 +3470,7 @@
       "method": "POST",
       "path": "/api/v1/instance/{instanceId}/docker/{dockerDeploymentId}/{actionName}",
       "surface": "admin",
+      "contract_notes": "Docker retry, check-status, delete and start/stop/restart/remove controls serialize with source work. A held source execution lock, building row or active queued/building release on the instance answers HTTP 409 {success:false,reason:git_deployment_in_progress}; no control side effect occurs.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -7088,6 +7092,7 @@
       "method": "POST",
       "path": "/api/v1/system/settings",
       "surface": "admin",
+      "contract_notes": "Disabling system.cli.tunnels_enabled revokes all pending and active tunnels. Disabling system.cli.public_tunnels_enabled revokes public tunnels. The panel records revocation even if relay removal requires retry.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; rescue_hostname_prefix applies to the sanitized customer hostname first label (internal name fallback), lowercase and capped at 63 characters; blank keeps the rescue default; system.smtp_block_ports (3.3.8.1) is a comma separated list of 1 to 10 outbound ports blocked when a guest SMTP switch is off, empty means the default 25, an invalid list answers 422, one list for Proxmox and the KVM security-group payload. system.ui.header_script and footer_script (custom scripts) cannot be changed through this endpoint: a change is refused with 422 invalid_setting for any admin API token; only a super admin signed in to the panel with the current password may change them (an unchanged value echoed back is accepted)."
@@ -8628,6 +8633,7 @@
       "method": "POST",
       "path": "/sandboxes",
       "surface": "e2b",
+      "contract_notes": "metadata.location_id accepts a location UUID or exact available MicroVM catalog slug. An unknown or locked slug returns 422. Omission keeps the default selection. The legacy metadata.hypervisor_group_id remains UUID-only when supplied alone.",
       "opentofu": {
         "status": "excluded",
         "reason": "E2B wire-compat surface; covered by the E2B SDKs"
@@ -8912,7 +8918,7 @@
       "method": "POST",
       "path": "/api/ai/conversation/{user_aiConversationId}/message",
       "surface": "user",
-      "contract_notes": "Subuser authorization is per-project aware: a per-project permission override set by the account owner REPLACES the team role for resources tagged with that project, resolved from the route resource and from body/query ids (project_id, instance_id, vpc_id, subnet and SSH key ids). A denied project answers 403 {success:false, reason:project_permission_denied}; list, count, search, dashboard and metrics responses omit rows of denied projects (filtered before pagination); account owners and untagged resources are unchanged. No request or response field changed, so the OpenTofu provider and MCP server need no change beyond seeing these 403s and fewer rows. AI assistant (AIGUARD): a conversation is private to the member who created it, so the list shows only the caller's own conversations and any other id answers 404 like a missing one; no field changed.",
+      "contract_notes": "Subuser authorization is per-project aware: a per-project permission override set by the account owner REPLACES the team role for resources tagged with that project, resolved from the route resource and from body/query ids (project_id, instance_id, vpc_id, subnet and SSH key ids). A denied project answers 403 {success:false, reason:project_permission_denied}; list, count, search, dashboard and metrics responses omit rows of denied projects (filtered before pagination); account owners and untagged resources are unchanged. No request or response field changed, so the OpenTofu provider and MCP server need no change beyond seeing these 403s and fewer rows. AI assistant (AIGUARD): a conversation is private to the member who created it, so the list shows only the caller's own conversations and any other id answers 404 like a missing one; no field changed. Git assistant tools list_git_sources, list_git_applications and list_git_deployments require explicit git_apps:read or git_apps:write; create_git_application and deploy_git_application require git_apps:write, in addition to route and current instance permissions. Legacy unscoped tokens and ai:write plus instances:write without Git consent cannot invoke these tools. Panel sessions remain permission-gated.",
       "opentofu": {
         "status": "excluded",
         "reason": "AI-assistant chat surface, not an infrastructure endpoint"
@@ -9075,7 +9081,8 @@
       "mcp": {
         "status": "excluded",
         "reason": "API-token self-management excluded (would let the agent mint/rotate its own credentials); credentials belong only to the authenticated user, including team members"
-      }
+      },
+      "contract_notes": "Explicit git_apps scopes require the calling token to hold the same scopes, including when re-enabling a disabled token. Otherwise 403 token_delegation_exceeds_caller."
     },
     {
       "id": "user GET /api/api-tokens",
@@ -9089,7 +9096,8 @@
       "mcp": {
         "status": "excluded",
         "reason": "API-token self-management excluded (would let the agent mint/rotate its own credentials); credentials belong only to the authenticated user, including team members"
-      }
+      },
+      "contract_notes": "Unscoped tokens retain ordinary account access but cannot use the Git application API."
     },
     {
       "id": "user POST /api/api-tokens",
@@ -9103,7 +9111,8 @@
       "mcp": {
         "status": "excluded",
         "reason": "API-token self-management excluded (would let the agent mint/rotate its own credentials); credentials belong only to the authenticated user, including team members"
-      }
+      },
+      "contract_notes": "Explicit git_apps scopes require the calling token to hold the same scopes, including when re-enabling a disabled token. Otherwise 403 token_delegation_exceeds_caller."
     },
     {
       "id": "user GET /api/backup-policies",
@@ -9409,7 +9418,7 @@
       "method": "GET",
       "path": "/api/cloud-service/locations",
       "surface": "user",
-      "contract_notes": "Each location row carries one new additive boolean, deployable: false when no node of the location can take a new instance right now (all nodes locked, in maintenance, down, deployment off or at their licence instance cap), true otherwise. No row is removed or reordered and is_available (the access axis) is unchanged. A create into a location with deployable false is refused with 422 reason location_unavailable and the message This location is currently unavailable. The provider data source and the MCP tool ignore unknown fields; they may expose deployable later.",
+      "contract_notes": "Each location row carries one new additive boolean, deployable: false when no node of the location can take a new instance right now (all nodes locked, in maintenance, down, deployment off or at their licence instance cap), true otherwise. No row is removed or reordered and is_available (the access axis) is unchanged. A create into a location with deployable false is refused with 422 reason location_unavailable and the message This location is currently unavailable. The provider data source and the MCP tool ignore unknown fields; they may expose deployable later. Rows include the location id (UUID) and slug. The CLI matches the exact slug across pages.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_location"
@@ -10183,7 +10192,7 @@
       "method": "GET",
       "path": "/api/images",
       "surface": "user",
-      "contract_notes": "IMAGE-BOOT-MODE (additive response field): every image carries boot_mode (bios, uefi, uefi_bios, or null when unknown, for example a custom image of an older catalog); the search results carry it on each entry. Read-only. The provider data source iaas_image and the MCP tool user.image.list pass the field through.",
+      "contract_notes": "IMAGE-BOOT-MODE (additive response field): every image carries boot_mode (bios, uefi, uefi_bios, or null when unknown, for example a custom image of an older catalog); the search results carry it on each entry. Read-only. The provider data source iaas_image and the MCP tool user.image.list pass the field through. An optional location_id UUID (legacy hypervisor_group_id) filters owned custom images before pagination. The provider client and user.image.list support the filter. An empty location_id is ignored. A malformed non-empty location_id returns 422.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_image"
@@ -10479,7 +10488,7 @@
       "method": "GET",
       "path": "/api/instance/{user_instanceId}/docker",
       "surface": "user",
-      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change.",
+      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change. Docker build logs are omitted unless the customer currently has instance manage permission and, for API tokens, explicit git_apps:read or git_apps:write. This applies to source and other deployment rows; omission does not remove the row or status.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_docker_deployment"
@@ -10494,7 +10503,7 @@
       "method": "POST",
       "path": "/api/instance/{user_instanceId}/docker",
       "surface": "user",
-      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change. A catalogue deploy while the panel's app catalogue is empty, or names an app the last catalogue refresh listed but has not fetched yet, answers 503 with reason catalog_refreshing and a Retry-After header (nothing is created); 404 'Application not found' only for a slug the filled catalogue does not list.",
+      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change. A catalogue deploy while the panel's app catalogue is empty, or names an app the last catalogue refresh listed but has not fetched yet, answers 503 with reason catalog_refreshing and a Retry-After header (nothing is created); 404 'Application not found' only for a slug the filled catalogue does not list.  Serialized deployment objects omit build_log by default. Read privileged logs through the deployment list or Git release detail with the required permissions.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_docker_deployment"
@@ -10539,7 +10548,7 @@
       "method": "POST",
       "path": "/api/instance/{user_instanceId}/docker/custom",
       "surface": "user",
-      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change.",
+      "contract_notes": "Docker readiness (HW-APP-READY): while Docker is being installed on the instance the panel knows about (an install started from the panel, or a create or rebuild with Docker enabled in the last 15 minutes) a deploy is either refused with 409 and reason docker_install_in_progress (the panel started the install and Docker is not yet enabled) or accepted and the node waits for Docker and the Compose plugin inside its run budget; when the wait ends the deployment ends in status error with a text that says the install is still running, and Retry works shortly after; when the instance's own installation has already finished without Docker the deployment ends in error at once with a text that says so (rebuild with Docker or install it, then Retry). The response of a deploy carries docker_state (ready, installing or not_enabled), and GET docker carries docker_state beside docker_enabled. 422 with reason docker_not_enabled keeps the old refusal. The provider and the MCP server only read these fields and treat the 409 like any refused deploy; nothing to change.  Serialized deployment objects omit build_log by default. Read privileged logs through the deployment list or Git release detail with the required permissions.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_docker_deployment"
@@ -10569,6 +10578,7 @@
       "method": "DELETE",
       "path": "/api/instance/{user_instanceId}/docker/{user_dockerDeploymentId}",
       "surface": "user",
+      "contract_notes": "Docker retry, check-status, delete and start/stop/restart/remove controls serialize with source work. A held source execution lock, building row or active queued/building release on the instance answers HTTP 409 {success:false,reason:git_deployment_in_progress}; no control side effect occurs. For a connected Git source row, customer tokens also require explicit git_apps:write; otherwise HTTP 403 insufficient_scope. Existing instance permissions still apply. Busy refusal precedes this consent check.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_docker_deployment"
@@ -10597,6 +10607,7 @@
       "method": "POST",
       "path": "/api/instance/{user_instanceId}/docker/{user_dockerDeploymentId}/check-status",
       "surface": "user",
+      "contract_notes": "Docker retry, check-status, delete and start/stop/restart/remove controls serialize with source work. A held source execution lock, building row or active queued/building release on the instance answers HTTP 409 {success:false,reason:git_deployment_in_progress}; no control side effect occurs. For a connected Git source row, customer tokens also require explicit git_apps:write; otherwise HTTP 403 insufficient_scope. Existing instance permissions still apply. Busy refusal precedes this consent check.",
       "opentofu": {
         "status": "excluded",
         "reason": "imperative action, not representable as declarative IaC"
@@ -10625,6 +10636,7 @@
       "method": "POST",
       "path": "/api/instance/{user_instanceId}/docker/{user_dockerDeploymentId}/retry",
       "surface": "user",
+      "contract_notes": "Docker retry, check-status, delete and start/stop/restart/remove controls serialize with source work. A held source execution lock, building row or active queued/building release on the instance answers HTTP 409 {success:false,reason:git_deployment_in_progress}; no control side effect occurs. For a connected Git source row, customer tokens also require explicit git_apps:write; otherwise HTTP 403 insufficient_scope. Existing instance permissions still apply. Busy refusal precedes this consent check. Serialized deployment objects omit build_log by default. Read privileged logs through the deployment list or Git release detail with the required permissions. Retrying a connected Git source row through the Docker compose retry path is refused with HTTP 409 git_source_retry_unsupported; use the Git application deploy workflow. Active-work 409 and missing-Git-consent 403 checks take precedence.",
       "opentofu": {
         "status": "excluded",
         "reason": "imperative action, not representable as declarative IaC"
@@ -10639,6 +10651,7 @@
       "method": "POST",
       "path": "/api/instance/{user_instanceId}/docker/{user_dockerDeploymentId}/{action}",
       "surface": "user",
+      "contract_notes": "Docker retry, check-status, delete and start/stop/restart/remove controls serialize with source work. A held source execution lock, building row or active queued/building release on the instance answers HTTP 409 {success:false,reason:git_deployment_in_progress}; no control side effect occurs. For a connected Git source row, customer tokens also require explicit git_apps:write; otherwise HTTP 403 insufficient_scope. Existing instance permissions still apply. Busy refusal precedes this consent check.",
       "opentofu": {
         "status": "excluded",
         "reason": "imperative action, not representable as declarative IaC"
@@ -11771,7 +11784,7 @@
       "method": "GET",
       "path": "/api/microvm/catalog",
       "surface": "user",
-      "contract_notes": "Kit metadata fields (category, icon, tagline, default_plan_vcpu, default_lifetime_seconds, suggested_secrets, sort_order) are additive; system images are not listed in images[]; the iaas_microvm_catalog data source exposes them as Computed attributes (null when an older Master omits them) the MCP server has no catalog tool (endpoint excluded there), and its image tools pass the same fields through unchanged. suggested_secrets entries also carry provider, placeholder, icon and role when the kit sets them; iaas_microvm_catalog exposes them as Computed nested attributes (null when absent); the MCP server has no catalog tool. Plan filter and kit size: optional query image_id (a kit visible to the account) and image_version_id (a version of that kit, default its current version) list in every location only the plans whose disk holds that kit image; without them the plans are unchanged; a kit or version of another account answers 404; a kit with an unknown size excludes no plan. Each images[] row carries required_disk_gib (integer GiB, null when unknown). The iaas_microvm_catalog data source has optional image_id and image_version_id plus the computed required_disk_gib on each kit (null when absent). The MCP server has no catalog tool; its image tools pass required_disk_gib through.",
+      "contract_notes": "Kit metadata fields (category, icon, tagline, default_plan_vcpu, default_lifetime_seconds, suggested_secrets, sort_order) are additive; system images are not listed in images[]; the iaas_microvm_catalog data source exposes them as Computed attributes (null when an older Master omits them) the MCP server has no catalog tool (endpoint excluded there), and its image tools pass the same fields through unchanged. suggested_secrets entries also carry provider, placeholder, icon and role when the kit sets them; iaas_microvm_catalog exposes them as Computed nested attributes (null when absent); the MCP server has no catalog tool. Plan filter and kit size: optional query image_id (a kit visible to the account) and image_version_id (a version of that kit, default its current version) list in every location only the plans whose disk holds that kit image; without them the plans are unchanged; a kit or version of another account answers 404; a kit with an unknown size excludes no plan. Each images[] row carries required_disk_gib (integer GiB, null when unknown). The iaas_microvm_catalog data source has optional image_id and image_version_id plus the computed required_disk_gib on each kit (null when absent). The MCP server has no catalog tool; its image tools pass required_disk_gib through. Each locations[] entry also exposes slug alongside id. iaas_microvm_catalog exposes the slug when present.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_microvm_catalog"
@@ -12224,6 +12237,7 @@
       "method": "GET",
       "path": "/api/kubernetes/search/regions",
       "surface": "user",
+      "contract_notes": "results[] includes is_available for the requesting account. Exact slug matches precede substring matches within the 50-row search limit.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_kubernetes_region"
@@ -12280,7 +12294,7 @@
       "method": "GET",
       "path": "/api/load-balancer/locations",
       "surface": "user",
-      "contract_notes": "Each location carries one new additive boolean, deployable: false when no node of the location can take a new instance right now. No row is removed; is_available is unchanged. A deploy into such a location is refused 422 reason location_unavailable. The provider and MCP ignore unknown fields.",
+      "contract_notes": "Each location carries one new additive boolean, deployable: false when no node of the location can take a new instance right now. No row is removed; is_available is unchanged. A deploy into such a location is refused 422 reason location_unavailable. The provider and MCP ignore unknown fields. Each locations[] entry exposes the location slug alongside its UUID id.",
       "opentofu": {
         "status": "excluded",
         "reason": "collection/search read; not modeled as a provider resource or data source"
@@ -12741,6 +12755,7 @@
       "method": "GET",
       "path": "/api/microvm/connectors",
       "surface": "user",
+      "contract_notes": "The supplemental hypervisor_groups catalog includes each visible location slug and UUID id. The provider client and user.microvm.connector.list pass through both fields.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_microvm_connector"
@@ -14926,7 +14941,7 @@
       "method": "GET",
       "path": "/api/storage/volumes/create",
       "surface": "user",
-      "contract_notes": "Each group carries one new additive boolean, deployable: false when no node of the location can take a new volume right now (online, unlocked, not in maintenance, deployment on); no group is removed and a create there is refused 422 reason location_unavailable. Subuser authorization is per-project aware: a per-project permission override set by the account owner REPLACES the team role for resources tagged with that project, resolved from the route resource and from body/query ids (project_id, instance_id, vpc_id, subnet and SSH key ids). A denied project answers 403 {success:false, reason:project_permission_denied}; list, count, search, dashboard and metrics responses omit rows of denied projects (filtered before pagination); account owners and untagged resources are unchanged. No request or response field changed, so the OpenTofu provider and MCP server need no change beyond seeing these 403s and fewer rows.",
+      "contract_notes": "Each group carries one new additive boolean, deployable: false when no node of the location can take a new volume right now (online, unlocked, not in maintenance, deployment on); no group is removed and a create there is refused 422 reason location_unavailable. Subuser authorization is per-project aware: a per-project permission override set by the account owner REPLACES the team role for resources tagged with that project, resolved from the route resource and from body/query ids (project_id, instance_id, vpc_id, subnet and SSH key ids). A denied project answers 403 {success:false, reason:project_permission_denied}; list, count, search, dashboard and metrics responses omit rows of denied projects (filtered before pagination); account owners and untagged resources are unchanged. No request or response field changed, so the OpenTofu provider and MCP server need no change beyond seeing these 403s and fewer rows. Each groups[] entry exposes the location slug alongside its UUID id.",
       "opentofu": {
         "status": "excluded",
         "reason": "UI form-data / browse helper, not a management action"
@@ -15185,6 +15200,7 @@
       "method": "GET",
       "path": "/api/vpc/locations",
       "surface": "user",
+      "contract_notes": "Each locations[] entry exposes the location slug alongside its UUID id and access flags.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_location"
@@ -16418,8 +16434,38 @@
       }
     },
     {
+      "id": "user GET /api/tunnels/locations",
+      "note": "Authenticated tunnels:read and tunnels.view. Returns regional and relays [{id, location, location_id, endpoint, public}] (id is the relay UUID, location the slug and location_id the location UUID) filtered by enabled location, account grant and operator policy. Only the public HTTPS origins are exposed. Management addresses are excluded. Unpinned creation may use the operator-enabled global fallback even if the regional catalog is empty.",
+      "method": "GET",
+      "path": "/api/tunnels/locations",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "CLI developer networking device-lease / tunnel control plane"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "CLI developer networking device-lease / tunnel control plane"
+      }
+    },
+    {
+      "id": "user GET /api/tunnels/usage",
+      "note": "Authenticated tunnels:read and tunnels.view. Optional month YYYY-MM in UTC (default current), project_id UUID or unassigned. Returns success and usage {month, upload_bytes, download_bytes, connected_ms, requests} for visible regional leases only. No pricing or charges.",
+      "method": "GET",
+      "path": "/api/tunnels/usage",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "CLI and customer panel read-only tunnel metering, outside infrastructure and MCP management."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "CLI and customer panel read-only tunnel metering, outside infrastructure and MCP management."
+      }
+    },
+    {
       "id": "user GET /api/tunnels",
-      "note": "A connected tunnel reports active and an unattached lease reports pending. Live status lookup can return 503 tunnel_relay_unavailable. url includes the lease's HTTPS relay port when it differs from 443.",
+      "note": "A connected tunnel reports active and an unattached lease reports pending. When a relay is unreachable only its leases report pending. url includes the lease's HTTPS relay port when it differs from 443. Tunnel metadata includes location (nullable slug, null for legacy leases).",
       "method": "GET",
       "path": "/api/tunnels",
       "surface": "user",
@@ -16434,7 +16480,7 @@
     },
     {
       "id": "user POST /api/tunnels",
-      "note": "Private creation checks relay readiness before allocation. Missing visitor authorization returns 503 private_tunnels_unavailable. Relay control failure returns 503 tunnel_relay_unavailable. Provider service names are reserved and return 422 reserved_hostname. url includes the lease's HTTPS relay port when it differs from 443. Private allocation requires a recent authenticated sign-in probe for this panel.",
+      "note": "Private creation checks relay readiness before allocation. Missing visitor authorization returns 503 private_tunnels_unavailable. Relay control failure returns 503 tunnel_relay_unavailable. Provider service names are reserved and return 422 reserved_hostname. url includes the lease's HTTPS relay port when it differs from 443. Private allocation requires a recent authenticated sign-in probe for this panel. Tunnel metadata includes location (nullable slug, null for legacy leases). Optional location pins a region by exact slug or location UUID. Optional relay_order is a ranked list of up to 64 reachable relay UUIDs. Master rechecks eligibility and health. No eligible match returns 422 tunnel_location_unavailable, failed probes return 503 tunnel_relay_unavailable, lost permission returns 403 tunnel_location_disabled. An unpinned request can fall back to the configured global relay when no eligible regional relay responds. Location pins never fall back. A global endpoint with no DNS answers or an answer matching a node management address returns 422 tunnels_not_configured.",
       "method": "POST",
       "path": "/api/tunnels",
       "surface": "user",
@@ -16465,7 +16511,7 @@
     },
     {
       "id": "user GET /api/tunnels/{user_tunnelId}",
-      "note": "A connected tunnel reports active and an unattached lease reports pending. Live status lookup can return 503 tunnel_relay_unavailable. url includes the lease's HTTPS relay port when it differs from 443.",
+      "note": "A connected tunnel reports active and an unattached lease reports pending. When a relay is unreachable only its leases report pending. url includes the lease's HTTPS relay port when it differs from 443. Tunnel metadata includes location (nullable slug, null for legacy leases).",
       "method": "GET",
       "path": "/api/tunnels/{user_tunnelId}",
       "surface": "user",
@@ -16480,7 +16526,7 @@
     },
     {
       "id": "user POST /api/tunnels/{user_tunnelId}/connect",
-      "note": "Returns a relay-issued connector_ticket bound to the lease and relay_endpoint. Relay registration failures return 503 tunnel_relay_unavailable. Master validates the relay ticket format, hostname, lease ID, replay against the previous ticket and expiration before returning it. A rejected registration returns 503 tunnel_relay_unavailable.",
+      "note": "Returns a relay-issued connector_ticket bound to the lease and relay_endpoint. Relay registration failures return 503 tunnel_relay_unavailable. Master validates the relay ticket format, hostname, lease ID, replay against the previous ticket and expiration before returning it. A rejected registration returns 503 tunnel_relay_unavailable. Regional tickets recheck account access and location policy (403 tunnel_location_disabled) and stay bound to the original relay. A global reconnect rechecks DNS before ticket issuance and returns 503 tunnel_relay_unavailable for a missing answer or a node address.",
       "method": "POST",
       "path": "/api/tunnels/{user_tunnelId}/connect",
       "surface": "user",
@@ -16492,6 +16538,126 @@
         "status": "excluded",
         "reason": "CLI developer networking device-lease / tunnel control plane"
       }
+    },
+    {
+      "id": "user GET /api/git-apps",
+      "method": "GET",
+      "path": "/api/git-apps",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Imperative Git application CI workflow over existing panel-connected apps; release triggers, logs, verified rollback and ephemeral PR teardown are operational actions, not declarative infrastructure resources."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Explicit local CLI developer workflow requiring repository identity, selected project and user consent; connected-app release triggers, build logs and PR previews are intentionally exposed through authenticated REST and CLI rather than autonomous MCP tools."
+      },
+      "contract_notes": "REST reads require the exact git_apps:read scope and mutations require git_apps:write; git_apps:write alone does not authorize GET requests; legacy unscoped and forge tokens grant no Git application access. Current owner/project and instance permissions apply; unknown, foreign and denied app IDs answer identical typed 404. No Git credentials or environment variables are returned. The collection filters by optional project_id query (empty means untagged); X-Expected-Project-ID is not a collection filter and applies only to single-application operations. GET accepts integer page 1..1000000 (default 1) and per_page 1..100 (default 100), returning apps and pagination {current_page,per_page,has_more,next_page}; next_page is null on the final page. Filtering occurs before pagination; no total is returned."
+    },
+    {
+      "id": "user GET /api/git-apps/{user_gitAppId}",
+      "method": "GET",
+      "path": "/api/git-apps/{user_gitAppId}",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Imperative Git application CI workflow over existing panel-connected apps; release triggers, logs, verified rollback and ephemeral PR teardown are operational actions, not declarative infrastructure resources."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Explicit local CLI developer workflow requiring repository identity, selected project and user consent; connected-app release triggers, build logs and PR previews are intentionally exposed through authenticated REST and CLI rather than autonomous MCP tools."
+      },
+      "contract_notes": "REST reads require the exact git_apps:read scope and mutations require git_apps:write; git_apps:write alone does not authorize GET requests; legacy unscoped and forge tokens grant no Git application access. Current owner/project and instance permissions apply; unknown, foreign and denied app IDs answer identical typed 404. No Git credentials or environment variables are returned. For this single-application operation, optional project_id query (empty means untagged) or X-Expected-Project-ID binds the target project."
+    },
+    {
+      "id": "user GET /api/git-apps/{user_gitAppId}/deployments",
+      "method": "GET",
+      "path": "/api/git-apps/{user_gitAppId}/deployments",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Imperative Git application CI workflow over existing panel-connected apps; release triggers, logs, verified rollback and ephemeral PR teardown are operational actions, not declarative infrastructure resources."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Explicit local CLI developer workflow requiring repository identity, selected project and user consent; connected-app release triggers, build logs and PR previews are intentionally exposed through authenticated REST and CLI rather than autonomous MCP tools."
+      },
+      "contract_notes": "REST reads require the exact git_apps:read scope and mutations require git_apps:write; git_apps:write alone does not authorize GET requests; legacy unscoped and forge tokens grant no Git application access. Current owner/project and instance permissions apply; unknown, foreign and denied app IDs answer identical typed 404. No Git credentials or environment variables are returned. For this single-application operation, optional project_id query (empty means untagged) or X-Expected-Project-ID binds the target project. Releases have immutable IDs and queued/building/succeeded/failed status. Deploy/rollback return 202; only exact 40-hex commits verified on the configured branch may build. Branch-tip checkout is shallow; earlier revisions fetch full configured-branch history with the same credentials and prove ancestry before detached checkout. Rollback accepts successful verified production releases from the same app/repository. Build logs are included only in release detail for instance managers with explicit Git read or write consent. Conflicting production work answers 409 git_deployment_in_progress. Queued releases expire after fifteen minutes. The scheduler checks pending retries once per minute. A retry becomes eligible for lost-job recovery 120 seconds after its due time. Exhaustion, timeout or job failure affects only the matching attempt. Other abandoned builds are eligible for recovery after forty minutes with a free execution lock."
+    },
+    {
+      "id": "user POST /api/git-apps/{user_gitAppId}/deployments",
+      "method": "POST",
+      "path": "/api/git-apps/{user_gitAppId}/deployments",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Imperative Git application CI workflow over existing panel-connected apps; release triggers, logs, verified rollback and ephemeral PR teardown are operational actions, not declarative infrastructure resources."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Explicit local CLI developer workflow requiring repository identity, selected project and user consent; connected-app release triggers, build logs and PR previews are intentionally exposed through authenticated REST and CLI rather than autonomous MCP tools."
+      },
+      "contract_notes": "REST reads require the exact git_apps:read scope and mutations require git_apps:write; git_apps:write alone does not authorize GET requests; legacy unscoped and forge tokens grant no Git application access. Current owner/project and instance permissions apply; unknown, foreign and denied app IDs answer identical typed 404. No Git credentials or environment variables are returned. For this single-application operation, optional project_id query (empty means untagged) or X-Expected-Project-ID binds the target project. Releases have immutable IDs and queued/building/succeeded/failed status. Deploy/rollback return 202; only exact 40-hex commits verified on the configured branch may build. Branch-tip checkout is shallow; earlier revisions fetch full configured-branch history with the same credentials and prove ancestry before detached checkout. Rollback accepts successful verified production releases from the same app/repository. Build logs are included only in release detail for instance managers with explicit Git read or write consent. Conflicting production work answers 409 git_deployment_in_progress. Queued releases expire after fifteen minutes. The scheduler checks pending retries once per minute. A retry becomes eligible for lost-job recovery 120 seconds after its due time. Exhaustion, timeout or job failure affects only the matching attempt. Other abandoned builds are eligible for recovery after forty minutes with a free execution lock."
+    },
+    {
+      "id": "user GET /api/git-apps/{user_gitAppId}/deployments/{release}",
+      "method": "GET",
+      "path": "/api/git-apps/{user_gitAppId}/deployments/{release}",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Imperative Git application CI workflow over existing panel-connected apps; release triggers, logs, verified rollback and ephemeral PR teardown are operational actions, not declarative infrastructure resources."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Explicit local CLI developer workflow requiring repository identity, selected project and user consent; connected-app release triggers, build logs and PR previews are intentionally exposed through authenticated REST and CLI rather than autonomous MCP tools."
+      },
+      "contract_notes": "REST reads require the exact git_apps:read scope and mutations require git_apps:write; git_apps:write alone does not authorize GET requests; legacy unscoped and forge tokens grant no Git application access. Current owner/project and instance permissions apply; unknown, foreign and denied app IDs answer identical typed 404. No Git credentials or environment variables are returned. For this single-application operation, optional project_id query (empty means untagged) or X-Expected-Project-ID binds the target project. Releases have immutable IDs and queued/building/succeeded/failed status. Deploy/rollback return 202; only exact 40-hex commits verified on the configured branch may build. Branch-tip checkout is shallow; earlier revisions fetch full configured-branch history with the same credentials and prove ancestry before detached checkout. Rollback accepts successful verified production releases from the same app/repository. Build logs are included only in release detail for instance managers with explicit Git read or write consent. Conflicting production work answers 409 git_deployment_in_progress. Queued releases expire after fifteen minutes. The scheduler checks pending retries once per minute. A retry becomes eligible for lost-job recovery 120 seconds after its due time. Exhaustion, timeout or job failure affects only the matching attempt. Other abandoned builds are eligible for recovery after forty minutes with a free execution lock."
+    },
+    {
+      "id": "user POST /api/git-apps/{user_gitAppId}/deployments/{release}/rollback",
+      "method": "POST",
+      "path": "/api/git-apps/{user_gitAppId}/deployments/{release}/rollback",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Imperative Git application CI workflow over existing panel-connected apps; release triggers, logs, verified rollback and ephemeral PR teardown are operational actions, not declarative infrastructure resources."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Explicit local CLI developer workflow requiring repository identity, selected project and user consent; connected-app release triggers, build logs and PR previews are intentionally exposed through authenticated REST and CLI rather than autonomous MCP tools."
+      },
+      "contract_notes": "REST reads require the exact git_apps:read scope and mutations require git_apps:write; git_apps:write alone does not authorize GET requests; legacy unscoped and forge tokens grant no Git application access. Current owner/project and instance permissions apply; unknown, foreign and denied app IDs answer identical typed 404. No Git credentials or environment variables are returned. For this single-application operation, optional project_id query (empty means untagged) or X-Expected-Project-ID binds the target project. Releases have immutable IDs and queued/building/succeeded/failed status. Deploy/rollback return 202; only exact 40-hex commits verified on the configured branch may build. Branch-tip checkout is shallow; earlier revisions fetch full configured-branch history with the same credentials and prove ancestry before detached checkout. Rollback accepts successful verified production releases from the same app/repository. Build logs are included only in release detail for instance managers with explicit Git read or write consent. Conflicting production work answers 409 git_deployment_in_progress. Queued releases expire after fifteen minutes. The scheduler checks pending retries once per minute. A retry becomes eligible for lost-job recovery 120 seconds after its due time. Exhaustion, timeout or job failure affects only the matching attempt. Other abandoned builds are eligible for recovery after forty minutes with a free execution lock."
+    },
+    {
+      "id": "user GET /api/git-apps/{user_gitAppId}/previews",
+      "method": "GET",
+      "path": "/api/git-apps/{user_gitAppId}/previews",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Imperative Git application CI workflow over existing panel-connected apps; release triggers, logs, verified rollback and ephemeral PR teardown are operational actions, not declarative infrastructure resources."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Explicit local CLI developer workflow requiring repository identity, selected project and user consent; connected-app release triggers, build logs and PR previews are intentionally exposed through authenticated REST and CLI rather than autonomous MCP tools."
+      },
+      "contract_notes": "REST reads require the exact git_apps:read scope and mutations require git_apps:write; git_apps:write alone does not authorize GET requests; legacy unscoped and forge tokens grant no Git application access. Current owner/project and instance permissions apply; unknown, foreign and denied app IDs answer identical typed 404. No Git credentials or environment variables are returned. For this single-application operation, optional project_id query (empty means untagged) or X-Expected-Project-ID binds the target project. Customer removal requests remain listed until teardown completes unless a provider close hides the preview. Closing a pull request releases the preview slot. A push or reopen cannot cancel a pending customer removal. A stopped customer removal after eight connection or remote removal failures is listed for manual retry and no longer blocks a new build. Provider-only removals remain hidden."
+    },
+    {
+      "id": "user DELETE /api/git-apps/{user_gitAppId}/previews/{user_gitPreviewId}",
+      "method": "DELETE",
+      "path": "/api/git-apps/{user_gitAppId}/previews/{user_gitPreviewId}",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Imperative Git application CI workflow over existing panel-connected apps; release triggers, logs, verified rollback and ephemeral PR teardown are operational actions, not declarative infrastructure resources."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Explicit local CLI developer workflow requiring repository identity, selected project and user consent; connected-app release triggers, build logs and PR previews are intentionally exposed through authenticated REST and CLI rather than autonomous MCP tools."
+      },
+      "contract_notes": "REST reads require the exact git_apps:read scope and mutations require git_apps:write; git_apps:write alone does not authorize GET requests; legacy unscoped and forge tokens grant no Git application access. Current owner/project and instance permissions apply; unknown, foreign and denied app IDs answer identical typed 404. No Git credentials or environment variables are returned. For this single-application operation, optional project_id query (empty means untagged) or X-Expected-Project-ID binds the target project. Preview teardown requires instances.delete plus git_apps:write; returns HTTP 202 {success:true,status:queued}. Teardown runs asynchronously, serializes with source builds and rechecks current requester/project/delete permission in the worker. A push cannot cancel a pending customer delete. Customer authority is rechecked after a project change. A matching provider close can still authorize cleanup for the same owner. Teardown authorization refusal returns HTTP 403 preview_delete_forbidden. Missing or replaced previews return HTTP 404 not_found. An unexpected queue failure returns HTTP 503 preview_teardown_failed. Busy cleanups retry after 30 to 42 seconds. Stopped and suspended instances pause without consuming attempts. Cleanup resumes automatically when running. Instance deletion closes the request. Connection or remote cleanup failures back off exponentially and stop after eight attempts. Check the preview list for removal and retry a stopped customer request explicitly."
     },
     {
       "id": "admin GET /api/v1/microvm/connector/{microvmConnectorId}",
@@ -17700,7 +17866,7 @@
     },
     {
       "id": "admin GET /api/v1/cli/tunnels",
-      "note": "A connected tunnel reports active and an unattached lease reports pending. Live status lookup can return 503 tunnel_relay_unavailable. url includes the lease's HTTPS relay port when it differs from 443.",
+      "note": "A connected tunnel reports active and an unattached lease reports pending. Live status lookup can return 503 tunnel_relay_unavailable. url includes the lease's HTTPS relay port when it differs from 443. Tunnel metadata includes location (nullable slug, null for legacy leases).",
       "method": "GET",
       "path": "/api/v1/cli/tunnels",
       "surface": "admin",

@@ -12,7 +12,7 @@ import (
 
 // k8sRegionsBody is the FLAT Select2 envelope the real /kubernetes/search/
 // regions endpoint returns (text == region name, plus slug + feature flags).
-const k8sRegionsBody = `{"results":[{"id":"hg-1","text":"NYC1","slug":"nyc1","kubernetes_enabled":1,"vpc_enabled":1,"lb_enabled":1},{"id":"hg-2","text":"LON1","slug":"lon1","kubernetes_enabled":1,"vpc_enabled":1,"lb_enabled":1}],"pagination":{"more":false}}`
+const k8sRegionsBody = `{"results":[{"id":"hg-1","text":"NYC1","slug":"nyc1","is_available":false,"kubernetes_enabled":1,"vpc_enabled":1,"lb_enabled":1},{"id":"hg-2","text":"LON1","slug":"lon1","kubernetes_enabled":1,"vpc_enabled":1,"lb_enabled":1}],"pagination":{"more":false}}`
 
 // TestUnitKubernetesRegion_lookupBySlug - a lookup matching the region slug
 // resolves the id + display name.
@@ -39,6 +39,7 @@ data "iaas_kubernetes_region" "t" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("data.iaas_kubernetes_region.t", "id", "hg-1"),
 					resource.TestCheckResourceAttr("data.iaas_kubernetes_region.t", "slug", "nyc1"),
+					resource.TestCheckResourceAttr("data.iaas_kubernetes_region.t", "is_available", "false"),
 				),
 			},
 		},
