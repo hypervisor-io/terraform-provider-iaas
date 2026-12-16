@@ -35,7 +35,7 @@ func NewVPCSubnetResource() resource.Resource {
 // vpcSubnetResource manages an iaas_vpc_subnet - a subnet inside a parent VPC.
 //
 // The parent VPC id (vpc_id) is part of every request path, so it is Required +
-// RequiresReplace. Only name is mutable in place; cidr/type/gateway/netmask are
+// RequiresReplace. Name and route_table_id are mutable in place; cidr/type/gateway/netmask are
 // immutable (cidr/type RequiresReplace; gateway/netmask are derived computed).
 // Create is synchronous: the row is returned immediately with its id and the
 // server-derived gateway/netmask. IP generation (used/free) is async on a queue
@@ -56,6 +56,7 @@ type vpcSubnetModel struct {
 	Cidr           types.String  `tfsdk:"cidr"`
 	Type           types.String  `tfsdk:"type"`
 	Name           types.String  `tfsdk:"name"`
+	RouteTableID   types.String  `tfsdk:"route_table_id"`
 	Netmask        types.String  `tfsdk:"netmask"`
 	Gateway        types.String  `tfsdk:"gateway"`
 	Used           types.Int64   `tfsdk:"used"`
@@ -74,7 +75,7 @@ func (r *vpcSubnetResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		Description: "Manages a subnet inside a VPC (virtual private cloud network). " +
 			"A subnet is a child of a VPC: its parent vpc_id is part of the API path, " +
 			"so changing it forces a new resource. The gateway and netmask are derived " +
-			"server-side from the CIDR. Only the name can be changed in place; changing " +
+			"server-side from the CIDR. The name and route table association can change in place; changing " +
 			"the CIDR or type forces the subnet to be replaced.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -115,10 +116,14 @@ func (r *vpcSubnetResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Optional: true,
 				Computed: true,
 				Description: "Display name for the subnet. Defaults to a server-assigned " +
-					"\"Subnet N\" when omitted. This is the ONLY field that can be changed " +
+					"\"Subnet N\" when omitted. This field can be changed " +
 					"in place (it is NOT RequiresReplace).",
-				// Intentionally no RequiresReplace: name is the single in-place
-				// updatable attribute (Update → PATCH name).
+				// Intentionally no RequiresReplace: name supports an in-place
+				// update, along with route_table_id.
+			},
+			"route_table_id": schema.StringAttribute{
+				Optional:    true,
+				Description: "Optional route table UUID in this VPC. Removing a previously configured UUID restores main-table inheritance. When never configured, an external standalone association remains unmanaged by this resource. Do not configure both this field and iaas_vpc_route_table_association for the same subnet.",
 			},
 			"netmask": schema.StringAttribute{
 				Computed: true,
@@ -215,12 +220,30 @@ func (r *vpcSubnetResource) Create(ctx context.Context, req resource.CreateReque
 		body["type"] = plan.Type.ValueString()
 	}
 
+	if !plan.RouteTableID.IsNull() && !plan.RouteTableID.IsUnknown() {
+		body["route_table_id"] = plan.RouteTableID.ValueString()
+	}
+
 	obj, err := r.client.CreateVPCSubnet(ctx, plan.VPCID.ValueString(), body)
 	if err != nil {
 		resp.Diagnostics.Append(diagFromErr("Error creating VPC subnet", err))
 		return
 	}
 
+	// The subnet already exists. Retain its committed identity even if resolving a
+	// normalized main-table UUID fails or an older API omits routing support.
+	committed := vpcSubnetStateFromAPI(obj, plan)
+	if value, present := obj["route_table_id"]; !present || value == nil {
+		committed.RouteTableID = types.StringNull()
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, committed)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if err := r.normalizeRouteTable(ctx, obj, plan); err != nil {
+		resp.Diagnostics.Append(diagFromErr("Error resolving VPC subnet route table", err))
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, vpcSubnetStateFromAPI(obj, plan))...)
 }
 
@@ -244,11 +267,15 @@ func (r *vpcSubnetResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 
+	if err := r.normalizeRouteTable(ctx, obj, state); err != nil {
+		resp.Diagnostics.Append(diagFromErr("Error resolving VPC subnet route table", err))
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, vpcSubnetStateFromAPI(obj, state))...)
 }
 
-// Update changes the only mutable field - name. cidr/type/vpc_id all force
-// replacement, so only name ever reaches here. The PATCH response is a full
+// Update patches known, configured name and route association changes.
+// cidr/type/vpc_id force replacement. The PATCH response is a full
 // fresh subnet object, so we rehydrate all computed fields from it.
 func (r *vpcSubnetResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan vpcSubnetModel
@@ -257,8 +284,21 @@ func (r *vpcSubnetResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
-	fields := map[string]any{
-		"name": plan.Name.ValueString(),
+	fields := map[string]any{}
+	var prior vpcSubnetModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !plan.Name.IsNull() && !plan.Name.IsUnknown() && !plan.Name.Equal(prior.Name) {
+		fields["name"] = plan.Name.ValueString()
+	}
+	if !plan.RouteTableID.IsUnknown() {
+		if !plan.RouteTableID.IsNull() {
+			fields["route_table_id"] = plan.RouteTableID.ValueString()
+		} else if !prior.RouteTableID.IsNull() && !prior.RouteTableID.IsUnknown() {
+			fields["route_table_id"] = nil
+		}
 	}
 
 	obj, err := r.client.UpdateVPCSubnet(ctx, plan.VPCID.ValueString(), plan.ID.ValueString(), fields)
@@ -267,6 +307,20 @@ func (r *vpcSubnetResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
+	// The subnet already exists. Retain its committed identity even if resolving a
+	// normalized main-table UUID fails or an older API omits routing support.
+	committed := vpcSubnetStateFromAPI(obj, plan)
+	if value, present := obj["route_table_id"]; !present || value == nil {
+		committed.RouteTableID = types.StringNull()
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, committed)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if err := r.normalizeRouteTable(ctx, obj, plan); err != nil {
+		resp.Diagnostics.Append(diagFromErr("Error resolving VPC subnet route table", err))
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, vpcSubnetStateFromAPI(obj, plan))...)
 }
 
@@ -315,18 +369,53 @@ func (r *vpcSubnetResource) ImportState(ctx context.Context, req resource.Import
 // to the prior plan/state value. The nested ips array (returned by SHOW) is
 // intentionally ignored.
 func vpcSubnetStateFromAPI(obj map[string]any, prior vpcSubnetModel) vpcSubnetModel {
+	// Null state means inline routing is unmanaged. A standalone association must
+	// not be adopted into an omitted optional field and then detached next plan.
+	routeTable := types.StringNull()
+	if !prior.RouteTableID.IsNull() && !prior.RouteTableID.IsUnknown() {
+		routeTable = optionalStringFromAPI(obj, "route_table_id", prior.RouteTableID)
+	}
 	return vpcSubnetModel{
 		ID:             stringFromAPI(obj, "id", prior.ID),
 		VPCID:          prior.VPCID, // never in the response body; from the path
 		Cidr:           stringFromAPI(obj, "cidr", prior.Cidr),
 		Type:           stringFromAPI(obj, "type", prior.Type),
 		Name:           stringFromAPI(obj, "name", prior.Name),
+		RouteTableID:   routeTable,
 		Netmask:        stringFromAPI(obj, "netmask", prior.Netmask),
 		Gateway:        stringFromAPI(obj, "gateway", prior.Gateway),
 		Used:           int64FromAPI(obj, "used", prior.Used),
 		Free:           int64FromAPI(obj, "free", prior.Free),
 		UsedPercentage: float64FromAPI(obj, "used_percentage", prior.UsedPercentage),
 	}
+}
+
+// An explicit main-table UUID is stored as null by the API. Resolve its effective
+// identity for managed inline routing, rather than writing null over configured UUID.
+func (r *vpcSubnetResource) normalizeRouteTable(ctx context.Context, obj map[string]any, prior vpcSubnetModel) error {
+	if prior.RouteTableID.IsNull() || prior.RouteTableID.IsUnknown() {
+		return nil
+	}
+	raw, present := obj["route_table_id"]
+	if !present {
+		return fmt.Errorf("API omitted route_table_id for a managed inline association")
+	}
+	if raw != nil {
+		if id, ok := raw.(string); !ok || strings.TrimSpace(id) == "" {
+			return fmt.Errorf("API returned invalid route_table_id for a managed inline association")
+		}
+		return nil
+	}
+	effective, err := r.client.GetVPCEffectiveRoutes(ctx, prior.VPCID.ValueString(), stringFromAPI(obj, "id", prior.ID).ValueString())
+	if err != nil {
+		return err
+	}
+	id, ok := effective["route_table_id"].(string)
+	if !ok || id == "" {
+		return fmt.Errorf("API returned no effective route_table_id")
+	}
+	obj["route_table_id"] = id
+	return nil
 }
 
 // float64FromAPI reads a floating-point field from an API object map. JSON

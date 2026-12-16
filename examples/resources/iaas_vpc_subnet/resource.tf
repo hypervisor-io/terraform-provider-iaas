@@ -17,8 +17,8 @@ resource "iaas_vpc_subnet" "example" {
   # a new resource.
   type = "public"
 
-  # Optional. Defaults to a server-assigned "Subnet N". This is the only field
-  # that can be changed in place.
+  # Optional. Defaults to a server-assigned "Subnet N". The name and route table
+  # association can be changed in place.
   name = "web tier"
 }
 

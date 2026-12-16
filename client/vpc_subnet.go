@@ -17,8 +17,7 @@ import (
 //	                                           → 200 {success,message,subnet:{...}}
 //	SHOW    GET    /vpc/{vpcId}/subnet/{id}    (SINGULAR) → {success,subnet:{...,ips:[...]}};
 //	                                           404 when absent / wrong vpc
-//	UPDATE  PATCH  /vpc/{vpcId}/subnet/{id}    (SINGULAR) body {name} - only name is
-//	                                           mutable → 200 {success,message,subnet}
+//	UPDATE  PATCH  /vpc/{vpcId}/subnet/{id}    (SINGULAR) body {name?, route_table_id?} → 200 {success,message,subnet}
 //	DELETE  DELETE /vpc/{vpcId}/subnet/{id}    (SINGULAR) → 200 {success,message};
 //	                                           200 success:false on failure (IP in use)
 //
@@ -43,7 +42,7 @@ import (
 // This read has no dedicated Terraform data source (the provider works per-id);
 // it exists for the MCP server's user.vpc_subnet.list tool. Additive.
 func (c *Client) ListVPCSubnets(ctx context.Context, vpcID string) ([]map[string]any, error) {
-	if vpcID == "" {
+	if !validVPCRoutingID(vpcID) {
 		return nil, fmt.Errorf("ListVPCSubnets: empty vpcID")
 	}
 	paginator, err := c.doItem(ctx, "GET", "/vpc/"+url.PathEscape(vpcID)+"/subnets", nil, "subnets")
@@ -68,7 +67,12 @@ func (c *Client) ListVPCSubnets(ctx context.Context, vpcID string) ([]map[string
 // object carries id plus the server-derived gateway/netmask. The collection
 // path is PLURAL (/subnets).
 func (c *Client) CreateVPCSubnet(ctx context.Context, vpcID string, body map[string]any) (map[string]any, error) {
-	if vpcID == "" {
+	if raw := body["route_table_id"]; raw != nil {
+		if target, ok := raw.(string); !ok || !validVPCRoutingID(target) {
+			return nil, fmt.Errorf("route_table_id must be a non-empty ID or null")
+		}
+	}
+	if !validVPCRoutingID(vpcID) {
 		return nil, fmt.Errorf("CreateVPCSubnet: empty vpcID")
 	}
 	path := "/vpc/" + url.PathEscape(vpcID) + "/subnets"
@@ -79,14 +83,36 @@ func (c *Client) CreateVPCSubnet(ctx context.Context, vpcID string, body map[str
 // is SINGULAR (/subnet/{id}). A 404 (absent or belonging to a different VPC) is
 // returned as an *APIError recognised by IsNotFound.
 func (c *Client) GetVPCSubnet(ctx context.Context, vpcID, id string) (map[string]any, error) {
+	if !validVPCRoutingID(vpcID) || !validVPCRoutingID(id) {
+		return nil, fmt.Errorf("VPC subnet requires non-empty IDs without path segments")
+	}
 	path := "/vpc/" + url.PathEscape(vpcID) + "/subnet/" + url.PathEscape(id)
-	return c.doItem(ctx, "GET", path, nil, "subnet")
+	obj, err := c.vpcRoutingRequest(ctx, "GET", path, nil, "subnet", false)
+	if err != nil {
+		return nil, err
+	}
+	if obj["id"] != id {
+		return nil, fmt.Errorf("VPC subnet response ID does not match requested subnet")
+	}
+	if parent, present := obj["vpc_id"]; present && parent != vpcID {
+		return nil, fmt.Errorf("VPC subnet response belongs to a different VPC")
+	}
+	return obj, nil
 }
 
-// UpdateVPCSubnet patches the mutable fields of a subnet (only name is mutable;
-// cidr/type/gateway are immutable). The UPDATE route is SINGULAR. The response
+// UpdateVPCSubnet patches the mutable name and nullable route_table_id;
+// cidr/type/gateway are immutable. Omission preserves an association; explicit
+// null restores main-table inheritance. The UPDATE route is SINGULAR. The response
 // is a fresh full subnet object the caller can rehydrate state from.
 func (c *Client) UpdateVPCSubnet(ctx context.Context, vpcID, id string, fields map[string]any) (map[string]any, error) {
+	if raw := fields["route_table_id"]; raw != nil {
+		if target, ok := raw.(string); !ok || !validVPCRoutingID(target) {
+			return nil, fmt.Errorf("route_table_id must be a non-empty ID or null")
+		}
+	}
+	if !validVPCRoutingID(vpcID) || !validVPCRoutingID(id) {
+		return nil, fmt.Errorf("VPC subnet requires non-empty IDs without path segments")
+	}
 	path := "/vpc/" + url.PathEscape(vpcID) + "/subnet/" + url.PathEscape(id)
 	return c.doItem(ctx, "PATCH", path, fields, "subnet")
 }
@@ -95,10 +121,10 @@ func (c *Client) UpdateVPCSubnet(ctx context.Context, vpcID, id string, fields m
 // returns 409 vpc_subnet_in_use while addresses are assigned. Older panels
 // return HTTP 200 with success:false, so doVoid also checks the flag.
 func (c *Client) DeleteVPCSubnet(ctx context.Context, vpcID, id string) error {
-	if vpcID == "" {
+	if !validVPCRoutingID(vpcID) {
 		return fmt.Errorf("DeleteVPCSubnet: empty vpcID")
 	}
-	if id == "" {
+	if !validVPCRoutingID(id) {
 		return fmt.Errorf("DeleteVPCSubnet: empty id")
 	}
 	path := "/vpc/" + url.PathEscape(vpcID) + "/subnet/" + url.PathEscape(id)

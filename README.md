@@ -76,6 +76,9 @@ listed here is registered in [`internal/provider/provider.go`](internal/provider
 
 - `iaas_vpc` - virtual private cloud
 - `iaas_vpc_subnet` - subnet within a VPC
+- `iaas_vpc_route_table` - IPv4 route table within a VPC ([routing availability](docs/vpc-route-tables.md))
+- `iaas_vpc_route` - route with a NAT gateway, VPN, instance or blackhole target
+- `iaas_vpc_route_table_association` - subnet route table association
 - `iaas_static_ip` - reserved/static IP allocation
 - `iaas_ip_set` - named IP set (with entries) for firewall references
 - `iaas_security_group` - security group with rules and instance attachments
