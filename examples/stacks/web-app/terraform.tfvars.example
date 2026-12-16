@@ -14,7 +14,7 @@
 # iaas_api_endpoint = "https://panel.example.com/api"
 # iaas_api_token    = "your-ip-locked-bearer-token"
 
-# Deploy location - slug or display name (resolved via the iaas_location data source).
+# Deploy location - UUID or exact slug (resolved via the iaas_location data source).
 location_name = "nyc"
 
 # Instance plan name within the location.

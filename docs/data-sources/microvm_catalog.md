@@ -98,6 +98,7 @@ Read-Only:
 - `locked` (Boolean)
 - `name` (String)
 - `plans` (Attributes List) (see [below for nested schema](#nestedatt--locations--plans))
+- `slug` (String)
 
 <a id="nestedatt--locations--plans"></a>
 ### Nested Schema for `locations.plans`

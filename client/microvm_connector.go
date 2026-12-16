@@ -37,7 +37,7 @@ import (
 // and never serialized by any endpoint.
 
 // ListMicrovmConnectors returns the bare INDEX envelope: the connectors
-// paginator plus the create-context lists (plans, hypervisor_groups, images,
+// paginator plus the create-context lists (plans, hypervisor_groups with id and slug, images,
 // git_sources) and github_app_configured.
 func (c *Client) ListMicrovmConnectors(ctx context.Context) (map[string]any, error) {
 	return c.doItem(ctx, "GET", "/microvm/connectors", nil, "")

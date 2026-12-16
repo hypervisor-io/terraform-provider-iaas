@@ -47,7 +47,16 @@ import (
 
 // ListImages returns the caller's user-purpose images (paginator-aware).
 func (c *Client) ListImages(ctx context.Context) ([]map[string]any, error) {
-	return c.doList(ctx, "GET", "/images", nil)
+	return c.ListImagesAtLocation(ctx, "")
+}
+
+// ListImagesAtLocation applies the optional location UUID before pagination.
+func (c *Client) ListImagesAtLocation(ctx context.Context, locationID string) ([]map[string]any, error) {
+	path := "/images"
+	if locationID != "" {
+		path += "?location_id=" + url.QueryEscape(locationID)
+	}
+	return c.doList(ctx, "GET", path, nil)
 }
 
 // CreateImage snapshots an instance into a new user image. fields must carry

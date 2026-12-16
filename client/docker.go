@@ -98,6 +98,8 @@ func (c *Client) dockerIndex(ctx context.Context, instanceID string) (map[string
 }
 
 // ListDockerDeployments returns every Docker deployment on the instance.
+// build_log is optional: customer logs require current instance manage permission
+// and explicit git_apps:read or git_apps:write. Reads must not require the field.
 func (c *Client) ListDockerDeployments(ctx context.Context, instanceID string) ([]map[string]any, error) {
 	top, err := c.dockerIndex(ctx, instanceID)
 	if err != nil {
@@ -187,6 +189,9 @@ func (c *Client) DeployDockerCompose(ctx context.Context, instanceID string, fie
 // DeleteDockerDeployment removes a deployment (DELETE .../docker/{depID},
 // DockerController::destroy -> control(remove)). Synchronous: the row is
 // gone by the time this returns successfully - no delete-side waiter needed.
+// Active source work refuses with 409 git_deployment_in_progress; a connected
+// Git source row also requires explicit git_apps:write (403 insufficient_scope).
+// These refusals leave the resource in state and are not automatically replayed.
 func (c *Client) DeleteDockerDeployment(ctx context.Context, instanceID, depID string) error {
 	if instanceID == "" {
 		return fmt.Errorf("DeleteDockerDeployment: empty instance id")

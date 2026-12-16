@@ -33,7 +33,7 @@ provider "iaas" {
 
 # ── Catalog lookups ──────────────────────────────────────────────────────────
 
-# Deploy location (hypervisor group), resolved by slug / display name.
+# Deploy location (hypervisor group), resolved by UUID or exact slug.
 data "iaas_location" "this" {
   name = var.location_name
 }
