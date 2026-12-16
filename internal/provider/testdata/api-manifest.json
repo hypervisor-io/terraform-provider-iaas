@@ -496,6 +496,7 @@
       "method": "POST",
       "path": "/api/v1/backup-dispatch/{operationId}/reconcile",
       "surface": "admin",
+      "contract_notes": "Restore operations of a Proxmox instance: the 200 answer carries data.message (the operator text for the outcome, for example that the guest identity must be reviewed) next to the existing fields, and a restore parked for a guest identity review is refused with 409 and reason identity_review_required until an administrator reconciles it with the audited identity action. Additive; the customer sees only a neutral task message, never this text. Operator-only: the provider and the MCP server do not model the endpoint.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 online PBS dispatch reconciliation is operator-only; the user-scoped OpenTofu provider does not model it"
