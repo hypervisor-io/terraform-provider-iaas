@@ -17875,7 +17875,7 @@
     },
     {
       "id": "admin GET /api/v1/cli/tunnels",
-      "note": "A connected tunnel reports active and an unattached lease reports pending. Live status lookup can return 503 tunnel_relay_unavailable. url includes the lease's HTTPS relay port when it differs from 443. Tunnel metadata includes location (nullable slug, null for legacy leases).",
+      "note": "A connected tunnel reports active and an unattached lease reports pending. An unreachable relay reports its leases as pending instead of failing the list. url includes the lease's HTTPS relay port when it differs from 443. Tunnel metadata includes location (nullable slug, null for legacy leases).",
       "method": "GET",
       "path": "/api/v1/cli/tunnels",
       "surface": "admin",
