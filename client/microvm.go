@@ -90,6 +90,16 @@ func (c *Client) GetMicrovm(ctx context.Context, id string) (map[string]any, err
 	return c.doItem(ctx, "GET", microvm(id), nil, "")
 }
 
+// GetMicrovmNeutral is GetMicrovm asking for the neutral run base in microvm.run_api.base_url (query
+// neutral_path=1, TERMINAL-PATH-351). The API returns it only for a sandbox whose host serves it, otherwise the older
+// base; a caller that calls base_url as returned works with either.
+func (c *Client) GetMicrovmNeutral(ctx context.Context, id string) (map[string]any, error) {
+	if id == "" {
+		return nil, fmt.Errorf("GetMicrovmNeutral: empty id")
+	}
+	return c.doItem(ctx, "GET", microvm(id)+"?neutral_path=1", nil, "")
+}
+
 // CreateMicrovm creates a MicroVM. body follows the U3 Create MicroVM body:
 // {hypervisor_group_id, image_id, name, image_version_id?, plan_id?,
 // ingress?, network?, max_lifetime_seconds?, on_timeout?,
