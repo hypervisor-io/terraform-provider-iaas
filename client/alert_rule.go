@@ -62,7 +62,7 @@ import (
 // doItem to unwrap that key and then extract the nested "data" array.
 func (c *Client) ListAlertRules(ctx context.Context) ([]map[string]any, error) {
 	// Walks every page of the named paginator (never page 1 only).
-	return c.listNamedPaginator(ctx, "/alert-rules", "alert_rules")
+	return c.listNamedPaginatorOpt(ctx, "/alert-rules", "alert_rules", true)
 }
 
 // CreateAlertRule creates a new alert rule. The body must contain at minimum

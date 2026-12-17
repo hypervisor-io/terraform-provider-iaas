@@ -38,7 +38,7 @@ func (c *Client) namedList(ctx context.Context, method, path, key string) ([]map
 // returns every page's data (GET walks all pages via listNamedPaginator).
 func (c *Client) namedPaginatorList(ctx context.Context, method, path, key string) ([]map[string]any, error) {
 	if method == "GET" {
-		return c.listNamedPaginator(ctx, path, key)
+		return c.listNamedPaginatorOpt(ctx, path, key, true)
 	}
 	env, err := c.doItem(ctx, method, path, nil, "")
 	if err != nil {

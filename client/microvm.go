@@ -298,8 +298,18 @@ func (c *Client) DeleteMicrovm(ctx context.Context, id string) error {
 // current_page, last_page}}), walking every page (capped at
 // maxPaginatorPages) and accumulating the rows.
 func (c *Client) listNamedPaginator(ctx context.Context, path, key string) ([]map[string]any, error) {
+	return c.listNamedPaginatorOpt(ctx, path, key, false)
+}
+
+// listNamedPaginatorOpt: lenient answers an empty list when the envelope has no paginator under key (the old
+// behaviour of the user lists that decoded page 1 by hand); strict (listNamedPaginator) is an error.
+func (c *Client) listNamedPaginatorOpt(ctx context.Context, path, key string, lenient bool) ([]map[string]any, error) {
 	items := []map[string]any{}
 	limit := listLimit(ctx)
+	callerPage := hasPageParam(path)
+	if size := listPageSize(ctx); size > 0 {
+		path = withDefaultPerPage(path, size)
+	}
 	for page := 1; page <= maxPaginatorPages; page++ {
 		pagePath := path
 		if page > 1 {
@@ -315,7 +325,7 @@ func (c *Client) listNamedPaginator(ctx context.Context, path, key string) ([]ma
 		}
 		paginator, ok := envelope[key].(map[string]any)
 		if !ok {
-			if page == 1 && envelope[key] == nil {
+			if lenient && page == 1 && envelope[key] == nil {
 				// No paginator at all (empty or unexpected envelope): an empty list.
 				return items, nil
 			}
@@ -327,11 +337,14 @@ func (c *Client) listNamedPaginator(ctx context.Context, path, key string) ([]ma
 		}
 		current := int(numberValue(paginator["current_page"]))
 		last := int(numberValue(paginator["last_page"]))
-		if current <= 0 || last <= 0 || current >= last {
+		if callerPage || current <= 0 || last <= 0 || current >= last {
 			return items, nil
 		}
+		if current != page {
+			return nil, fmt.Errorf("listNamedPaginator: asked for page %d of %q, the server answered page %d", page, key, current)
+		}
 	}
-	return items, nil
+	return nil, fmt.Errorf("listNamedPaginator: more than %d pages of %q; refusing to keep walking", maxPaginatorPages, key)
 }
 
 func numberValue(value any) float64 {

@@ -192,3 +192,69 @@ func TestAdminListImagesFiltered_SendsFiltersAndPages(t *testing.T) {
 		t.Errorf("the zero filter must send no query string, got %v", seen)
 	}
 }
+
+// Review F2: a caller that names a page gets exactly that page (WAF event queries, page=3).
+func TestCallerPageIsNeverWalkedOrOverwritten(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.RawQuery)
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"a"}],"events":{"data":[{"id":"e"}],"current_page":3,"last_page":9},"meta":{"current_page":3,"last_page":9}}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	if items, err := c.doList(context.Background(), http.MethodGet, "/things?page=3", nil); err != nil || len(items) != 1 || len(seen) != 1 {
+		t.Fatalf("doList items=%d err=%v requests=%v", len(items), err, seen)
+	}
+	seen = nil
+	if items, err := c.QueryLBWafEvents(context.Background(), "lb1", map[string]string{"page": "3"}); err != nil || len(items) != 1 || len(seen) != 1 || seen[0] != "page=3" {
+		t.Fatalf("waf items=%d err=%v requests=%v", len(items), err, seen)
+	}
+	seen = nil
+	if _, err := c.QueryLBWafEvents(context.Background(), "lb1", nil); err != nil || len(seen) != 1 || seen[0] != "page=1" {
+		t.Fatalf("a WAF query without a page must stay one page, requests=%v err=%v", seen, err)
+	}
+}
+
+// Review F3: a server that ignores ?page must end in an error, not a loop.
+func TestDoList_ServerThatIgnoresPageIsAnErrorNotALoop(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"a"}],"meta":{"current_page":1,"last_page":3}}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	if _, err := c.doList(context.Background(), http.MethodGet, "/things", nil); err == nil {
+		t.Fatal("expected an error for a server that never advances")
+	}
+	if hits > 3 {
+		t.Errorf("requests = %d, want the walk to stop at the first repeated page", hits)
+	}
+	hits = 0
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write([]byte(`{"success":true,"clusters":{"data":[{"id":"a"}],"current_page":1,"last_page":3}}`))
+	}))
+	defer srv2.Close()
+	c2 := New(srv2.URL+"/api", "tok", 10*time.Second, false)
+	if _, err := c2.ListKubernetesClusters(context.Background()); err == nil || hits > 3 {
+		t.Fatalf("named walk: err=%v requests=%d", err, hits)
+	}
+}
+
+func TestListPageSize_AddsPerPageOnlyWhenAbsent(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		_, _ = w.Write([]byte(`{"success":true,"data":[],"meta":{"current_page":1,"last_page":1}}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	ctx := WithListPageSize(context.Background(), 100)
+	_, _ = c.doList(ctx, http.MethodGet, "/things", nil)
+	_, _ = c.doList(ctx, http.MethodGet, "/things?per_page=7&x=1", nil)
+	_, _ = c.doList(context.Background(), http.MethodGet, "/things", nil)
+	if len(queries) != 3 || queries[0] != "per_page=100" || queries[1] != "per_page=7&x=1" || queries[2] != "" {
+		t.Errorf("queries = %v", queries)
+	}
+}

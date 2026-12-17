@@ -112,7 +112,7 @@ func (c *Client) GetLoadBalancer(ctx context.Context, id string) (map[string]any
 // auto-paginating doList) - a future list data source must add page iteration.
 func (c *Client) ListLoadBalancers(ctx context.Context) ([]map[string]any, error) {
 	// Walks every page of the named paginator (never page 1 only).
-	return c.listNamedPaginator(ctx, "/load-balancers", "load_balancers")
+	return c.listNamedPaginatorOpt(ctx, "/load-balancers", "load_balancers", true)
 }
 
 // DeleteLoadBalancer deletes (soft-deletes) the load balancer and destroys its

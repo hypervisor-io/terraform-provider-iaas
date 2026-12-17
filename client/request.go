@@ -109,6 +109,11 @@ func (c *Client) doItemWithHeaders(ctx context.Context, method, path string, bod
 // last_page) follow the original single-fetch path unchanged.
 func (c *Client) doList(ctx context.Context, method, path string, body any) ([]map[string]any, error) {
 	limit := listLimit(ctx)
+	// A caller that asked for a page gets exactly that page: never walk, never overwrite its page.
+	callerPage := hasPageParam(path)
+	if size := listPageSize(ctx); size > 0 {
+		path = withDefaultPerPage(path, size)
+	}
 	// Fetch the first page using the path as supplied.
 	resp, raw, err := c.do(ctx, method, path, body)
 	if err != nil {
@@ -126,6 +131,9 @@ func (c *Client) doList(ctx context.Context, method, path string, body any) ([]m
 	if limit > 0 && len(items) >= limit {
 		return items[:limit], nil
 	}
+	if callerPage {
+		return items, nil
+	}
 
 	// Inspect the raw response for Laravel paginator fields.
 	currentPage, lastPage, isPaginator := paginatorPages(raw)
@@ -135,7 +143,10 @@ func (c *Client) doList(ctx context.Context, method, path string, body any) ([]m
 	}
 
 	// Paginator: loop until we have all pages or hit the safety cap.
-	for currentPage < lastPage && currentPage < maxPaginatorPages {
+	for walked := 0; currentPage < lastPage; walked++ {
+		if walked >= maxPaginatorPages {
+			return nil, fmt.Errorf("doList: more than %d pages; refusing to keep walking", maxPaginatorPages)
+		}
 		nextPage := currentPage + 1
 		nextPath, err := withPageParam(path, nextPage)
 		if err != nil {
@@ -166,6 +177,10 @@ func (c *Client) doList(ctx context.Context, method, path string, body any) ([]m
 		if !ok {
 			// Server stopped sending paginator fields - treat as done.
 			break
+		}
+		if cp <= currentPage {
+			// A server that ignores ?page answers current_page=1 forever: never loop on it.
+			return nil, fmt.Errorf("doList: the server did not advance past page %d of %d (asked for %d, got %d)", currentPage, lastPage, nextPage, cp)
 		}
 		currentPage = cp
 		lastPage = lp
@@ -227,6 +242,46 @@ type listLimitKey struct{}
 // and return exactly n. Zero or negative means no cap beyond maxPaginatorPages.
 func WithListLimit(ctx context.Context, n int) context.Context {
 	return context.WithValue(ctx, listLimitKey{}, n)
+}
+
+type listPageSizeKey struct{}
+
+// WithListPageSize asks list calls made with the context for pages of n rows (per_page, at most 100) unless the
+// request already carries a per_page. Fewer round trips; every list endpoint clamps per_page to 100.
+func WithListPageSize(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, listPageSizeKey{}, n)
+}
+
+func listPageSize(ctx context.Context) int {
+	n, _ := ctx.Value(listPageSizeKey{}).(int)
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+// withDefaultPerPage sets per_page (at most 100) unless the path already has one.
+func withDefaultPerPage(path string, size int) string {
+	u, err := url.Parse(path)
+	if err != nil {
+		return path
+	}
+	q := u.Query()
+	if q.Get("per_page") != "" {
+		return path
+	}
+	if size > 100 {
+		size = 100
+	}
+	q.Set("per_page", fmt.Sprintf("%d", size))
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// hasPageParam reports whether the path already asks for a specific page.
+func hasPageParam(path string) bool {
+	u, err := url.Parse(path)
+	return err == nil && u.Query().Get("page") != ""
 }
 
 func listLimit(ctx context.Context) int {

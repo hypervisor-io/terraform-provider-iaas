@@ -78,7 +78,7 @@ import (
 // tool; it is additive and referenced by nothing else in the provider.
 func (c *Client) ListAutoscalingGroups(ctx context.Context) ([]map[string]any, error) {
 	// Walks every page of the named paginator (never page 1 only).
-	return c.listNamedPaginator(ctx, "/scaling-groups", "scaling_groups")
+	return c.listNamedPaginatorOpt(ctx, "/scaling-groups", "scaling_groups", true)
 }
 
 func (c *Client) CreateAutoscalingGroup(ctx context.Context, body map[string]any) (map[string]any, error) {

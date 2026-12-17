@@ -212,7 +212,7 @@ func (c *Client) GetKubernetesCluster(ctx context.Context, id string) (map[strin
 // "data" array is flattened to []map[string]any.
 func (c *Client) ListKubernetesClusters(ctx context.Context) ([]map[string]any, error) {
 	// Walks every page of the named paginator (never page 1 only).
-	return c.listNamedPaginator(ctx, "/kubernetes/clusters", "clusters")
+	return c.listNamedPaginatorOpt(ctx, "/kubernetes/clusters", "clusters", true)
 }
 
 // UpdateKubernetesCluster patches the user-facing metadata of a cluster. Only

@@ -45,7 +45,7 @@ func (c *Client) ListVPCSubnets(ctx context.Context, vpcID string) ([]map[string
 	if !validVPCRoutingID(vpcID) {
 		return nil, fmt.Errorf("ListVPCSubnets: empty vpcID")
 	}
-	return c.listNamedPaginator(ctx, "/vpc/"+url.PathEscape(vpcID)+"/subnets", "subnets")
+	return c.listNamedPaginatorOpt(ctx, "/vpc/"+url.PathEscape(vpcID)+"/subnets", "subnets", true)
 }
 
 // CreateVPCSubnet creates a subnet under the given VPC from the supplied body

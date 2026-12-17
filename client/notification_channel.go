@@ -67,7 +67,7 @@ func (c *Client) ListNotificationChannels(ctx context.Context) ([]map[string]any
 	// "data" nested inside a named key. We use doItem to get the paginator
 	// object, then extract its "data" slice manually.
 	// Walks every page of the named paginator (never page 1 only).
-	return c.listNamedPaginator(ctx, "/notification-channels", "channels")
+	return c.listNamedPaginatorOpt(ctx, "/notification-channels", "channels", true)
 }
 
 // CreateNotificationChannel creates a new notification channel. The body must

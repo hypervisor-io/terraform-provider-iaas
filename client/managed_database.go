@@ -135,7 +135,7 @@ func (c *Client) GetManagedDatabase(ctx context.Context, id string) (map[string]
 // auto-paginating doList) - a future list data source must add page iteration.
 func (c *Client) ListManagedDatabases(ctx context.Context) ([]map[string]any, error) {
 	// Walks every page of the named paginator (never page 1 only).
-	return c.listNamedPaginator(ctx, "/databases", "managed_databases")
+	return c.listNamedPaginatorOpt(ctx, "/databases", "managed_databases", true)
 }
 
 // DeleteManagedDatabase deletes (soft-deletes) the managed database and destroys
