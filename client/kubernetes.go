@@ -210,26 +210,9 @@ func (c *Client) GetKubernetesCluster(ctx context.Context, id string) (map[strin
 // shared doList paginator decoder cannot be used directly. Instead doItem
 // unwraps the named key (surfacing C3 success:false), then the inner paginator's
 // "data" array is flattened to []map[string]any.
-//
-// CAVEAT: this fetches only page 1 (the named-key paginator can't use the
-// auto-paginating doList) - a future list data source must add page iteration.
 func (c *Client) ListKubernetesClusters(ctx context.Context) ([]map[string]any, error) {
-	paginator, err := c.doItem(ctx, "GET", "/kubernetes/clusters", nil, "clusters")
-	if err != nil {
-		return nil, err
-	}
-	dataRaw, ok := paginator["data"].([]any)
-	if !ok {
-		// No data array (empty/unexpected envelope) → empty list, not an error.
-		return []map[string]any{}, nil
-	}
-	out := make([]map[string]any, 0, len(dataRaw))
-	for _, v := range dataRaw {
-		if obj, ok := v.(map[string]any); ok {
-			out = append(out, obj)
-		}
-	}
-	return out, nil
+	// Walks every page of the named paginator (never page 1 only).
+	return c.listNamedPaginator(ctx, "/kubernetes/clusters", "clusters")
 }
 
 // UpdateKubernetesCluster patches the user-facing metadata of a cluster. Only

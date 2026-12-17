@@ -299,6 +299,7 @@ func (c *Client) DeleteMicrovm(ctx context.Context, id string) error {
 // maxPaginatorPages) and accumulating the rows.
 func (c *Client) listNamedPaginator(ctx context.Context, path, key string) ([]map[string]any, error) {
 	items := []map[string]any{}
+	limit := listLimit(ctx)
 	for page := 1; page <= maxPaginatorPages; page++ {
 		pagePath := path
 		if page > 1 {
@@ -314,9 +315,16 @@ func (c *Client) listNamedPaginator(ctx context.Context, path, key string) ([]ma
 		}
 		paginator, ok := envelope[key].(map[string]any)
 		if !ok {
+			if page == 1 && envelope[key] == nil {
+				// No paginator at all (empty or unexpected envelope): an empty list.
+				return items, nil
+			}
 			return nil, fmt.Errorf("expected paginator under %q", key)
 		}
 		items = append(items, objSlice(paginator["data"])...)
+		if limit > 0 && len(items) >= limit {
+			return items[:limit], nil
+		}
 		current := int(numberValue(paginator["current_page"]))
 		last := int(numberValue(paginator["last_page"]))
 		if current <= 0 || last <= 0 || current >= last {

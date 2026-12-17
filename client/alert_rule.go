@@ -61,29 +61,8 @@ import (
 // The response wraps the Laravel paginator under the "alert_rules" key; we use
 // doItem to unwrap that key and then extract the nested "data" array.
 func (c *Client) ListAlertRules(ctx context.Context) ([]map[string]any, error) {
-	// Shape: {"success":true,"alert_rules":{"current_page":1,"data":[...],"total":N,...}}
-	paginatorObj, err := c.doItem(ctx, "GET", "/alert-rules", nil, "alert_rules")
-	if err != nil {
-		return nil, err
-	}
-
-	dataRaw, ok := paginatorObj["data"]
-	if !ok {
-		return []map[string]any{}, nil
-	}
-	dataSlice, ok := dataRaw.([]any)
-	if !ok {
-		return nil, fmt.Errorf("ListAlertRules: 'alert_rules.data' is not an array (got %T)", dataRaw)
-	}
-	items := make([]map[string]any, 0, len(dataSlice))
-	for i, v := range dataSlice {
-		obj, ok := v.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("ListAlertRules: alert_rules.data[%d] is not an object (got %T)", i, v)
-		}
-		items = append(items, obj)
-	}
-	return items, nil
+	// Walks every page of the named paginator (never page 1 only).
+	return c.listNamedPaginator(ctx, "/alert-rules", "alert_rules")
 }
 
 // CreateAlertRule creates a new alert rule. The body must contain at minimum

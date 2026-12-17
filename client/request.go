@@ -108,6 +108,7 @@ func (c *Client) doItemWithHeaders(ctx context.Context, method, path string, bod
 // Top-level array responses and non-paginator objects (no current_page /
 // last_page) follow the original single-fetch path unchanged.
 func (c *Client) doList(ctx context.Context, method, path string, body any) ([]map[string]any, error) {
+	limit := listLimit(ctx)
 	// Fetch the first page using the path as supplied.
 	resp, raw, err := c.do(ctx, method, path, body)
 	if err != nil {
@@ -120,6 +121,10 @@ func (c *Client) doList(ctx context.Context, method, path string, body any) ([]m
 	items, err := decodeList(raw)
 	if err != nil {
 		return nil, err
+	}
+
+	if limit > 0 && len(items) >= limit {
+		return items[:limit], nil
 	}
 
 	// Inspect the raw response for Laravel paginator fields.
@@ -150,6 +155,9 @@ func (c *Client) doList(ctx context.Context, method, path string, body any) ([]m
 			return nil, err
 		}
 		items = append(items, pageItems...)
+		if limit > 0 && len(items) >= limit {
+			return items[:limit], nil
+		}
 
 		// Re-read the paginator fields from this page's response to
 		// advance the loop correctly (last_page could theoretically
@@ -184,6 +192,15 @@ func paginatorPages(raw []byte) (currentPage, lastPage int, ok bool) {
 	cpRaw, hasCp := top["current_page"]
 	lpRaw, hasLp := top["last_page"]
 	if !hasCp || !hasLp {
+		// The admin API (api/v1) envelope moves the paginator fields into a
+		// "meta" object: {success, data:[...], meta:{current_page, last_page}}.
+		var meta map[string]json.RawMessage
+		if mRaw, ok := top["meta"]; ok && json.Unmarshal(mRaw, &meta) == nil {
+			cpRaw, hasCp = meta["current_page"]
+			lpRaw, hasLp = meta["last_page"]
+		}
+	}
+	if !hasCp || !hasLp {
 		return 0, 0, false
 	}
 
@@ -201,6 +218,23 @@ func paginatorPages(raw []byte) (currentPage, lastPage int, ok bool) {
 		return 0, 0, false
 	}
 	return cp, lp, true
+}
+
+type listLimitKey struct{}
+
+// WithListLimit returns a context that caps every list call made with it at n
+// items: doList and listNamedPaginator stop fetching once n items are in hand
+// and return exactly n. Zero or negative means no cap beyond maxPaginatorPages.
+func WithListLimit(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, listLimitKey{}, n)
+}
+
+func listLimit(ctx context.Context) int {
+	n, _ := ctx.Value(listLimitKey{}).(int)
+	if n < 0 {
+		return 0
+	}
+	return n
 }
 
 // withPageParam returns path with the "page" query parameter set to page,
