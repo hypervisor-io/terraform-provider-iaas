@@ -2859,14 +2859,14 @@
       "method": "GET",
       "path": "/api/v1/images",
       "surface": "admin",
-      "contract_notes": "IMAGE-BOOT-MODE (additive response field): every image carries boot_mode (bios, uefi, uefi_bios, or null when unknown, for example a custom image of an older catalog); the search results carry it on each entry. Read-only. Admin surface: not modelled by the provider or the MCP server.",
+      "contract_notes": "IMAGE-BOOT-MODE (additive response field): every image carries boot_mode (bios, uefi, uefi_bios, or null when unknown, for example a custom image of an older catalog); the search results carry it on each entry. MCP-PAGING-351 (additive request params, no response change): scope (catalog, the default, or all: every image the admin panel lists, private tenant images and disabled ones included), enabled (1, 0 or all; the default is 1, or all when scope=all) and search (substring of name, distro, version); invalid values answer 422. The response is the admin envelope {success, data, meta: {current_page, per_page, total, last_page, from, to}}; a client walks page=1..meta.last_page (per_page up to 100). Read-only. Admin surface: not modelled by the OpenTofu provider; the MCP tool admin.image.list passes the filters and pages through every page.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
       },
       "mcp": {
-        "status": "excluded",
-        "reason": "admin.image.list does not pass the purpose filter; consumer support is deferred until after release"
+        "status": "covered",
+        "tool": "admin.image.list"
       }
     },
     {

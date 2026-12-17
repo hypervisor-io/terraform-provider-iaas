@@ -166,3 +166,29 @@ func TestDecodeList_EnvelopeDataObjectWithOneArray(t *testing.T) {
 		t.Fatal("two arrays must stay an error (ambiguous)")
 	}
 }
+
+func TestAdminListImagesFiltered_SendsFiltersAndPages(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.RawQuery)
+		page := r.URL.Query().Get("page")
+		last := 2
+		cur := 1
+		if page == "2" {
+			cur = 2
+		}
+		_, _ = fmt.Fprintf(w, `{"success":true,"data":[{"id":"p%d"}],"meta":{"current_page":%d,"last_page":%d}}`, cur, cur, last)
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	items, err := c.AdminListImagesFiltered(context.Background(), AdminImageFilter{Scope: "all", Enabled: "0", Search: "ubu ntu"})
+	if err != nil || len(items) != 2 {
+		t.Fatalf("items=%v err=%v", items, err)
+	}
+	if len(seen) != 2 || !contains(seen[0], "enabled=0") || !contains(seen[0], "scope=all") || !contains(seen[0], "search=ubu+ntu") || !contains(seen[1], "page=2") || !contains(seen[1], "scope=all") {
+		t.Errorf("queries = %v", seen)
+	}
+	if _, err := c.AdminListImagesFiltered(context.Background(), AdminImageFilter{}); err != nil || seen[len(seen)-2] != "" {
+		t.Errorf("the zero filter must send no query string, got %v", seen)
+	}
+}

@@ -209,6 +209,33 @@ func (c *Client) AdminListImages(ctx context.Context) ([]map[string]any, error) 
 	return c.doList(ctx, "GET", "/v1/images", nil)
 }
 
+// AdminImageFilter narrows GET /api/v1/images. Empty fields are not sent, so the
+// zero value is the platform catalog (enabled public and ownerless images).
+type AdminImageFilter struct {
+	Purpose string // one of the image purposes, or user
+	Distro  string
+	Scope   string // catalog (default) or all: private tenant and disabled images too
+	Enabled string // 1, 0 or all
+	Search  string
+	UserID  string
+}
+
+// AdminListImagesFiltered lists images with the admin API's filters and pages
+// through every page.
+func (c *Client) AdminListImagesFiltered(ctx context.Context, f AdminImageFilter) ([]map[string]any, error) {
+	q := url.Values{}
+	for k, v := range map[string]string{"purpose": f.Purpose, "distro": f.Distro, "scope": f.Scope, "enabled": f.Enabled, "search": f.Search, "user_id": f.UserID} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	path := "/v1/images"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return c.doList(ctx, "GET", path, nil)
+}
+
 func (c *Client) AdminListLbPlans(ctx context.Context) ([]map[string]any, error) {
 	return c.doList(ctx, "GET", "/v1/lb/plans", nil)
 }
