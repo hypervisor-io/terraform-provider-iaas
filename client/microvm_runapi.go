@@ -28,6 +28,10 @@ type MicrovmAccessRequest struct {
 	Scopes     []string
 	TTLSeconds int  // 0 = the API default (300)
 	AutoResume bool // resume a paused sandbox first
+	// NeutralPath asks for the neutral run base (/_run/v1) in the answer's base_url (TERMINAL-PATH-351). The API then
+	// returns it only for a sandbox whose host serves it, otherwise the older base; a caller that calls base_url as
+	// returned works with either. false = the older base, which every earlier client accepts.
+	NeutralPath bool
 }
 
 // MintMicrovmAccess mints a run token for the sandbox and returns the answer object: base_url (where to call),
@@ -45,6 +49,9 @@ func (c *Client) MintMicrovmAccess(ctx context.Context, id string, req MicrovmAc
 	}
 	if req.AutoResume {
 		body["auto_resume"] = true
+	}
+	if req.NeutralPath {
+		body["neutral_path"] = true
 	}
 	out, err := c.doItem(ctx, "POST", microvm(id)+"/access", body, "")
 	if err != nil {

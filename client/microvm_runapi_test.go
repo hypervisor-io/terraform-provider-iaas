@@ -42,11 +42,18 @@ func TestMintMicrovmAccessRouteBodyAndAnswer(t *testing.T) {
 		t.Fatalf("answer = %v", out)
 	}
 
+	if _, err := c.MintMicrovmAccess(context.Background(), "vm/1", MicrovmAccessRequest{Scopes: []string{"exec"}, NeutralPath: true}); err != nil {
+		t.Fatalf("neutral: %v", err)
+	}
+	if !strings.Contains(body, `"neutral_path":true`) {
+		t.Fatalf("neutral_path not sent: %s", body)
+	}
+
 	// Defaults are left to the API: no ttl_seconds, no auto_resume key.
 	if _, err := c.MintMicrovmAccess(context.Background(), "vm/1", MicrovmAccessRequest{Scopes: []string{"exec"}}); err != nil {
 		t.Fatalf("defaults: %v", err)
 	}
-	if strings.Contains(body, "ttl_seconds") || strings.Contains(body, "auto_resume") {
+	if strings.Contains(body, "ttl_seconds") || strings.Contains(body, "auto_resume") || strings.Contains(body, "neutral_path") {
 		t.Fatalf("defaults sent anyway: %s", body)
 	}
 }
