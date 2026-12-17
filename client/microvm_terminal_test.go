@@ -41,11 +41,18 @@ func TestMintMicrovmTerminalRouteBodyAndAnswer(t *testing.T) {
 	if out["token"] != "v1.k2.eA.c2ln" || out["url"] != "wss://49983-abc.sbx.example.com/.virtconsole/terminal/v1" {
 		t.Fatalf("answer = %v", out)
 	}
+	// The neutral path is asked for only when the caller wants it.
+	if _, err := c.MintMicrovmTerminal(context.Background(), "vm/1", MicrovmTerminalRequest{Mode: "viewer", NeutralPath: true}); err != nil {
+		t.Fatalf("neutral: %v", err)
+	}
+	if !strings.Contains(body, `"neutral_path":true`) {
+		t.Fatalf("neutral_path not sent: %s", body)
+	}
 	// Defaults are left to the API.
 	if _, err := c.MintMicrovmTerminal(context.Background(), "vm/1", MicrovmTerminalRequest{Mode: "writer"}); err != nil {
 		t.Fatalf("defaults: %v", err)
 	}
-	if strings.Contains(body, "session") || strings.Contains(body, "ttl_seconds") {
+	if strings.Contains(body, "session") || strings.Contains(body, "ttl_seconds") || strings.Contains(body, "neutral_path") {
 		t.Fatalf("defaults sent anyway: %s", body)
 	}
 }
