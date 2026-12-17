@@ -52,9 +52,8 @@ resource "iaas_vpc_subnet" "example" {
 ### Optional
 
 - `name` (String) Display name for the subnet. Defaults to a server-assigned "Subnet N" when omitted. This field can be changed in place.
-- `type` (String) Subnet type: "public" or "private". Defaults to "public" when omitted. Immutable; changing it forces a new resource. Modelled Optional+Computed so that an omitted type round-trips against the server default without showing spurious drift.
-
 - `route_table_id` (String) Optional route table UUID in this VPC. Removing a previously configured UUID restores main-table inheritance. When never configured, standalone associations remain unmanaged by this resource. Do not configure both this field and `iaas_vpc_route_table_association` for the same subnet. The API normalizes an explicit main-table UUID to null; the provider resolves its effective UUID for managed inline configuration.
+- `type` (String) Subnet type: "public" or "private". Defaults to "public" when omitted. Immutable; changing it forces a new resource. Modelled Optional+Computed so that an omitted type round-trips against the server default without showing spurious drift.
 
 ### Read-Only
 

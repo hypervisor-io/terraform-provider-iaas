@@ -117,13 +117,13 @@ func (r *vpcSubnetResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Computed: true,
 				Description: "Display name for the subnet. Defaults to a server-assigned " +
 					"\"Subnet N\" when omitted. This field can be changed " +
-					"in place (it is NOT RequiresReplace).",
+					"in place.",
 				// Intentionally no RequiresReplace: name supports an in-place
 				// update, along with route_table_id.
 			},
 			"route_table_id": schema.StringAttribute{
 				Optional:    true,
-				Description: "Optional route table UUID in this VPC. Removing a previously configured UUID restores main-table inheritance. When never configured, an external standalone association remains unmanaged by this resource. Do not configure both this field and iaas_vpc_route_table_association for the same subnet.",
+				Description: "Optional route table UUID in this VPC. Removing a previously configured UUID restores main-table inheritance. When never configured, standalone associations remain unmanaged by this resource. Do not configure both this field and `iaas_vpc_route_table_association` for the same subnet. The API normalizes an explicit main-table UUID to null; the provider resolves its effective UUID for managed inline configuration.",
 			},
 			"netmask": schema.StringAttribute{
 				Computed: true,
