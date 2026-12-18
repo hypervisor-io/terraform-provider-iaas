@@ -258,3 +258,31 @@ func TestListPageSize_AddsPerPageOnlyWhenAbsent(t *testing.T) {
 		t.Errorf("queries = %v", queries)
 	}
 }
+
+// An empty page ends the walk even when the server claims 50000 pages.
+func TestWalks_StopOnAnEmptyPage(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if page == 0 {
+			page = 1
+		}
+		rows := `[]`
+		if page == 1 {
+			rows = `[{"id":"a"}]`
+		}
+		fmt.Fprintf(w, `{"success":true,"data":%s,"clusters":{"data":%s,"current_page":%d,"last_page":50000},"meta":{"current_page":%d,"last_page":50000}}`, rows, rows, page, page)
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	items, err := c.doList(context.Background(), http.MethodGet, "/things", nil)
+	if err != nil || len(items) != 1 || hits > 2 {
+		t.Fatalf("doList items=%d err=%v requests=%d, want 1 item in at most 2 requests", len(items), err, hits)
+	}
+	hits = 0
+	items, err = c.ListKubernetesClusters(context.Background())
+	if err != nil || len(items) != 1 || hits > 2 {
+		t.Fatalf("named items=%d err=%v requests=%d, want 1 item in at most 2 requests", len(items), err, hits)
+	}
+}

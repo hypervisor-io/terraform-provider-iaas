@@ -239,17 +239,23 @@ func (c *Client) RemoveMicrovmDomain(ctx context.Context, id, domainID string) e
 	return c.doVoid(ctx, "DELETE", microvm(id)+"/domain/"+url.PathEscape(domainID), nil)
 }
 
-// GetMicrovmLogs returns recent console log lines ([{line: ...}]), newest
-// last, capped at limit server-side.
-func (c *Client) GetMicrovmLogs(ctx context.Context, id string, limit int) ([]map[string]any, error) {
+// GetMicrovmLogs reads the console/agent log from a byte offset: the panel answers
+// {success, log: "<text>", offset: <next byte offset>}. Pass the returned offset back as since to read only
+// what is new. (There is no line list and no limit on the panel side.)
+func (c *Client) GetMicrovmLogs(ctx context.Context, id string, since int64) (string, int64, error) {
 	if id == "" {
-		return nil, fmt.Errorf("GetMicrovmLogs: empty id")
+		return "", 0, fmt.Errorf("GetMicrovmLogs: empty id")
 	}
 	path := microvm(id) + "/logs"
-	if limit > 0 {
-		path += "?limit=" + strconv.Itoa(limit)
+	if since > 0 {
+		path += "?since=" + strconv.FormatInt(since, 10)
 	}
-	return c.namedList(ctx, "GET", path, "lines")
+	env, err := c.doItem(ctx, "GET", path, nil, "")
+	if err != nil {
+		return "", 0, err
+	}
+	log, _ := env["log"].(string)
+	return log, int64(numberValue(env["offset"])), nil
 }
 
 // GetMicrovmMetrics returns the metrics envelope: the latest sample plus the
@@ -331,7 +337,12 @@ func (c *Client) listNamedPaginatorOpt(ctx context.Context, path, key string, le
 			}
 			return nil, fmt.Errorf("expected paginator under %q", key)
 		}
-		items = append(items, objSlice(paginator["data"])...)
+		rows := objSlice(paginator["data"])
+		if len(rows) == 0 {
+			// An empty page ends the walk, whatever last_page claims.
+			return items, nil
+		}
+		items = append(items, rows...)
 		if limit > 0 && len(items) >= limit {
 			return items[:limit], nil
 		}

@@ -211,26 +211,26 @@ func TestSetMicrovmEnv_ReturnsKeys(t *testing.T) {
 	}
 }
 
-// TestGetMicrovmLogs_Limit verifies LOGS forwards ?limit= and unwraps "lines".
-func TestGetMicrovmLogs_Limit(t *testing.T) {
+// TestGetMicrovmLogs_ReadsTheRealShape: the panel answers {success, log, offset} and takes ?since= (a byte offset).
+func TestGetMicrovmLogs_ReadsTheRealShape(t *testing.T) {
 	var gotQuery url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.Query()
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"success":true,"lines":[{"line":"booting"},{"line":"ready"}]}`))
+		_, _ = w.Write([]byte(`{"success":true,"log":"Booting...\nStarted sshd.\n","offset":29}`))
 	}))
 	defer srv.Close()
 
 	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
-	lines, err := c.GetMicrovmLogs(context.Background(), "vm-1", 50)
+	log, offset, err := c.GetMicrovmLogs(context.Background(), "vm-1", 12)
 	if err != nil {
 		t.Fatalf("GetMicrovmLogs returned error: %v", err)
 	}
-	if len(lines) != 2 {
-		t.Fatalf("lines = %v; want 2", lines)
+	if log != "Booting...\nStarted sshd.\n" || offset != 29 {
+		t.Fatalf("log=%q offset=%d", log, offset)
 	}
-	if gotQuery.Get("limit") != "50" {
-		t.Errorf("limit = %v; want 50", gotQuery.Get("limit"))
+	if gotQuery.Get("since") != "12" || gotQuery.Get("limit") != "" {
+		t.Errorf("query = %v; want since=12 and no limit", gotQuery)
 	}
 }
 

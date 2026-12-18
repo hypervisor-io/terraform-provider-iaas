@@ -165,6 +165,10 @@ func (c *Client) doList(ctx context.Context, method, path string, body any) ([]m
 		if err != nil {
 			return nil, err
 		}
+		if len(pageItems) == 0 {
+			// An empty page ends the walk, whatever last_page claims.
+			return items, nil
+		}
 		items = append(items, pageItems...)
 		if limit > 0 && len(items) >= limit {
 			return items[:limit], nil
