@@ -2436,7 +2436,7 @@
       "method": "GET",
       "path": "/api/v1/hypervisor/{hypervisorId}",
       "surface": "admin",
-      "contract_notes": "The optional system.cloud_drive and system.cloud_drive_windows booleans (a Linux or Windows cloud-init disk can be built) and the system.cloud_drive_missing list of command names are additive; absent on older agents (read as unknown, never refused). Additive: the MCP tool and the OpenTofu exclusion are unchanged.",
+      "contract_notes": "The optional system.cloud_drive and system.cloud_drive_windows booleans (a Linux or Windows cloud-init disk can be built) and the system.cloud_drive_missing list of command names are additive; absent on older agents (read as unknown, never refused). Additive: the MCP tool and the OpenTofu exclusion are unchanged. NODE-TLS-352: the node object also carries the read-only tls_rotated_at (ISO 8601 time of the last automatic re-pin of the node certificate, null when none), tls_expires_at (ISO 8601 notAfter of the pinned node certificate, null until the panel has read it from a pin or heartbeat) and signature_enforced (boolean the node reported for signed panel requests, null until it reports); admin only, never on a customer payload.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; optional system.backup_deletion_fence is an explicit agent capability boolean, absent on older heartbeats; Proxmox hypervisor objects also carry api_host, fingerprint, tls_mode, tls_pin_source, tls_pinned_at and tls_notice (additive response fields; link and trust changes stay panel-only)"
@@ -2704,7 +2704,7 @@
       "method": "GET",
       "path": "/api/v1/hypervisors",
       "surface": "admin",
-      "contract_notes": "The optional system.cloud_drive and system.cloud_drive_windows booleans (a Linux or Windows cloud-init disk can be built) and the system.cloud_drive_missing list of command names are additive; absent on older agents (read as unknown, never refused). Additive: the MCP tool and the OpenTofu exclusion are unchanged.",
+      "contract_notes": "The optional system.cloud_drive and system.cloud_drive_windows booleans (a Linux or Windows cloud-init disk can be built) and the system.cloud_drive_missing list of command names are additive; absent on older agents (read as unknown, never refused). Additive: the MCP tool and the OpenTofu exclusion are unchanged. NODE-TLS-352: the node object also carries the read-only tls_rotated_at (ISO 8601 time of the last automatic re-pin of the node certificate, null when none), tls_expires_at (ISO 8601 notAfter of the pinned node certificate, null until the panel has read it from a pin or heartbeat) and signature_enforced (boolean the node reported for signed panel requests, null until it reports); admin only, never on a customer payload.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints; optional system.backup_deletion_fence is an explicit agent capability boolean, absent on older heartbeats; Proxmox hypervisor objects also carry api_host, fingerprint, tls_mode, tls_pin_source, tls_pinned_at and tls_notice (additive response fields; link and trust changes stay panel-only)"
