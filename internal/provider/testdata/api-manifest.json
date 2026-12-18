@@ -5815,7 +5815,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "Restart requires an idle failed or cancelled migration and a fresh storage lock. A competing storage operation returns 422. The worker revalidates the saved disk plan and destination before continuing. Both KVM agents must be at least 3.5.0. HTTP 409 migration_agent_update_required identifies an outdated agent. HTTP 409 migration_transport_not_ready requires verified SSH peer keys and current QEMU TLS installation receipts on both nodes. Admins may use a destination closed to new deployments if other admission checks pass. A superseded attempt returns 409 migration_superseded. An incompatible active step can return 422 migration_step_running. Restart after cutover returns 409 migration_already_applied. Unavailable addresses return 409 migration_address_conflict."
+      "contract_notes": "Restart requires an idle failed or cancelled migration and a fresh storage lock. A competing storage operation returns 422. The worker revalidates the saved disk plan and destination before continuing. Both KVM agents must be at least 3.5.0. HTTP 409 migration_agent_update_required identifies an outdated agent. HTTP 409 migration_transport_not_ready requires verified SSH peer keys and current QEMU TLS installation receipts on both nodes. Admins may use a destination closed to new deployments if other admission checks pass. A superseded attempt returns 409 migration_superseded. An incompatible active step can return 422 migration_step_running. Restart after cutover returns 409 migration_already_applied. Unavailable addresses return 409 migration_address_conflict. A destination that reports its bridges without the bridge of the kept addresses' subnets returns 422 migration_destination_network_missing. While the migration certificate authority is overdue for renewal, new live moves wait with 409 migration_transport_not_ready (retry once the moves in progress finish)."
     },
     {
       "id": "admin POST /api/v1/migration/{migrationId}/rollback",
@@ -5845,7 +5845,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "A superseded attempt returns 409 migration_superseded. An incompatible active step can return 422 migration_step_running. Only pre-cutover moves may stop. A missing or mismatched abort acknowledgement returns 409 migration_abort_unconfirmed and retains the storage lock."
+      "contract_notes": "A superseded attempt returns 409 migration_superseded. An incompatible active step can return 422 migration_step_running. Only pre-cutover moves may stop. A missing or mismatched abort acknowledgement returns 409 migration_abort_unconfirmed and retains the storage lock. A live move waiting for the node is checked on both nodes first: a guest found only on the destination returns 409 migration_guest_on_destination (handed_off true means completion was queued instead of cancelling, so the request did take effect), and a placement that cannot be confirmed returns 409 migration_placement_unconfirmed and retains the storage lock."
     },
     {
       "id": "admin GET /api/v1/migrations",
@@ -5875,7 +5875,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "While the node is deleting the instance this answers 409 with reason delete_state (nothing is sent to the node); a failed delete is not refused. A stopped-server (cold) migration of an instance with a disk on Ceph storage answers 409 with reason cold_migration_ceph_unsupported before anything is prepared on the destination; a live migration is not refused. A live migration of an instance with a VPC interface to a node in a different hypervisor group answers 422 with reason live_vpc_cross_group_unsupported (use a cold migration or a node in the same group); a cross-group cold migration of an instance holding more than one VPC address answers 422 with reason vpc_multiple_addresses. Adding a VPC address while the instance is migrating answers 409 with reason instance_migrating. For a VPC with customer routing intent, candidate placement excludes members lacking active status, a metrics heartbeat or strict boolean custom-routing support; instance create, deploy, VPC attach, migration and gateway placement onto an incapable member are refused with HTTP 409 vpc_route_tables_unavailable, preserving enforced routing on capable members. Cold and live moves both require exclusive storage access and compatible KVM hosts. Refusals include 409 storage_operation_in_progress and destination admission conflicts, or 422 migration_backend_mismatch, invalid_storage_mapping, destination_not_enough_storage, destination_unassigned, tpm_unsupported_on_destination or firmware_unsupported_on_destination. Live compressed defaults to false. bandwidth is a nonnegative integer. post_copy=true returns 422 migration_post_copy_unsupported. SSH host verification is mandatory. Public live transfers require migration TLS. Both KVM agents must be at least 3.5.0. HTTP 409 migration_agent_update_required identifies an outdated agent. HTTP 409 migration_transport_not_ready requires verified SSH peer keys and current QEMU TLS installation receipts on both nodes. Admins may use a destination closed to new deployments if other admission checks pass. A move that keeps the instance addresses (no revoke_ips) to a node that reports its bridges without the bridge of those subnets returns 422 migration_destination_network_missing. An admitted live move between hosts of different CPU vendors with a host CPU model returns data.warnings with reason migration_cpu_vendor_differs (a warning, not a refusal). Optional migration booleans accept null. A conflicting live flag and migration_type return 422. Live migration refuses detached local copies. Address reservation conflicts return 409 migration_address_conflict. Only RFC 1918 and ULA live data paths are exempt from migration TLS."
+      "contract_notes": "While the node is deleting the instance this answers 409 with reason delete_state (nothing is sent to the node); a failed delete is not refused. A stopped-server (cold) migration of an instance with a disk on Ceph storage answers 409 with reason cold_migration_ceph_unsupported before anything is prepared on the destination; a live migration is not refused. A live migration of an instance with a VPC interface to a node in a different hypervisor group answers 422 with reason live_vpc_cross_group_unsupported (use a cold migration or a node in the same group); a cross-group cold migration of an instance holding more than one VPC address answers 422 with reason vpc_multiple_addresses. Adding a VPC address while the instance is migrating answers 409 with reason instance_migrating. For a VPC with customer routing intent, candidate placement excludes members lacking active status, a metrics heartbeat or strict boolean custom-routing support; instance create, deploy, VPC attach, migration and gateway placement onto an incapable member are refused with HTTP 409 vpc_route_tables_unavailable, preserving enforced routing on capable members. Cold and live moves both require exclusive storage access and compatible KVM hosts. Refusals include 409 storage_operation_in_progress and destination admission conflicts, or 422 migration_backend_mismatch, invalid_storage_mapping, destination_not_enough_storage, destination_unassigned, tpm_unsupported_on_destination or firmware_unsupported_on_destination. Live compressed defaults to false. bandwidth is a nonnegative integer. post_copy=true returns 422 migration_post_copy_unsupported. SSH host verification is mandatory. Public live transfers require migration TLS. Both KVM agents must be at least 3.5.0. HTTP 409 migration_agent_update_required identifies an outdated agent. HTTP 409 migration_transport_not_ready requires verified SSH peer keys and current QEMU TLS installation receipts on both nodes. Admins may use a destination closed to new deployments if other admission checks pass. A move that keeps the instance addresses (no revoke_ips) to a node that reports its bridges without the bridge of those subnets returns 422 migration_destination_network_missing. An admitted live move between hosts of different CPU vendors with a host CPU model returns data.warnings with reason migration_cpu_vendor_differs (a warning, not a refusal). Optional migration booleans accept null. A conflicting live flag and migration_type return 422. Live migration refuses detached local copies. Address reservation conflicts return 409 migration_address_conflict. Only RFC 1918 and ULA live data paths are exempt from migration TLS. While the migration certificate authority is overdue for renewal, new live moves wait with 409 migration_transport_not_ready (retry once the moves in progress finish)."
     },
     {
       "id": "admin GET /api/v1/proxmox/node-issues",
@@ -10418,14 +10418,14 @@
       "method": "GET",
       "path": "/api/instance/{user_instanceId}/bandwidth",
       "surface": "user",
-      "contract_notes": "Description only, no behavior change: one value per UTC day of the billing period, written by the collector while the guest runs; a stopped guest records nothing, so a period in which it never ran answers empty labels, rx and tx; `month` (YYYY-MM) selects an earlier period.",
+      "contract_notes": "The answer also carries `allowance` (see below). One value per UTC day of the billing period, written by the collector while the guest runs; a stopped guest records nothing, so a period in which it never ran answers empty labels, rx and tx; `month` (YYYY-MM) selects an earlier period. The answer also carries `allowance` (plan_gb, extra_gb, ended_gb, total_gb, used_gb and the extra bandwidth an admin added with its expiry date), null when the instance is unlimited or `month` is an earlier period.",
       "opentofu": {
         "status": "excluded",
-        "reason": "live telemetry/metrics read; not declarative IaC"
+        "reason": "live telemetry/metrics read; not declarative IaC; `allowance` (plan GB, extra bandwidth and its expiry) is display data"
       },
       "mcp": {
         "status": "excluded",
-        "reason": "live telemetry/metrics read; served by monitoring, not a management tool/resource"
+        "reason": "live telemetry/metrics read; served by monitoring, not a management tool/resource; `allowance` (plan GB, extra bandwidth and its expiry) is display data"
       }
     },
     {
@@ -15467,7 +15467,7 @@
         "status": "covered",
         "tool": "user.vpc_subnet.create"
       },
-      "contract_notes": "409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. Subnet responses include nullable route_table_id; POST and PATCH accept optional nullable route_table_id referencing a route table in the same VPC (null inherits main). Unknown, foreign or unviewable table ids answer 404 not_found; explicit selection requires custom routing capability (409 vpc_route_tables_unavailable). Custom routing supports at most 151 subnets per VPC; creating a 152nd subnet while routing is configured or enabled answers 409 subnet_limit_reached. Public subnet creation defaults to main inheritance; a main explicit NAT route answers 422 route_target_not_attached with guidance to choose a table without NAT routes."
+      "contract_notes": "A Proxmox location whose network cannot take the subnet (for example several EVPN controllers) answers 503 {success:false, reason:vpc_network_unavailable, message}; the message is fixed customer wording and the detail goes to the operator. 409 vpc_deleting (success:false, reason, message) when the target VPC is being deleted (status deleting); nothing is created, attached or peered. New answer: before, the request was accepted. Subnet responses include nullable route_table_id; POST and PATCH accept optional nullable route_table_id referencing a route table in the same VPC (null inherits main). Unknown, foreign or unviewable table ids answer 404 not_found; explicit selection requires custom routing capability (409 vpc_route_tables_unavailable). Custom routing supports at most 151 subnets per VPC; creating a 152nd subnet while routing is configured or enabled answers 409 subnet_limit_reached. Public subnet creation defaults to main inheritance; a main explicit NAT route answers 422 route_target_not_attached with guidance to choose a table without NAT routes."
     },
     {
       "id": "user POST /api/vpc/{user_vpcId}/vpn-gateway",
@@ -17702,6 +17702,48 @@
         "tool": "admin.instance.change_resources"
       },
       "contract_notes": "Any subset of ram, cpu_cores, cpu_units, cpu_throttle, bandwidth and sockets+cores+threads; the plan stays. 409 with reason delete_state, import_not_completed, instance_migrating, forge_active or task_running (nothing written); 503 node_sync_failed when a Proxmox config push failed (change stored). The answer and the instance payload carry pending_restart."
+    },
+    {
+      "id": "admin GET /api/v1/instance/{instanceId}/bandwidth/blocks",
+      "method": "GET",
+      "path": "/api/v1/instance/{instanceId}/bandwidth/blocks",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/instance/{instanceId}/bandwidth/blocks",
+      "method": "POST",
+      "path": "/api/v1/instance/{instanceId}/bandwidth/blocks",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin DELETE /api/v1/instance/{instanceId}/bandwidth/blocks/{blockId}",
+      "method": "DELETE",
+      "path": "/api/v1/instance/{instanceId}/bandwidth/blocks/{blockId}",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "destructive/irreversible admin op excluded from the MCP server's safe allowlist"
+      }
     },
     {
       "id": "admin POST /api/v1/database-vm-backups/{svm_backupId}/restore-to-new",
