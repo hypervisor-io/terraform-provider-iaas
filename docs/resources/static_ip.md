@@ -52,7 +52,7 @@ output "static_ip_status" {
 ### Optional
 
 - `hypervisor_group_id` (String, Deprecated) UUID of the hypervisor group (location) the IP belongs to. Static IPs must be enabled for this location (static_ip_enabled = true). Changing this forces a new resource.
-- `ip_id` (String, Deprecated) Deprecated, removal planned in 3.6.0 (the list route it relies on sunsets on 1 March 2027). UUID of the underlying IP address to reserve. Leave it out and the platform picks a free address of the location (the address attribute shows it). When set it must be a free, non-reserved public IPv4 from the chosen location's available pool (any other id is refused with a validation error) (the /static-ips/available endpoint, itself deprecated). Changing a configured value forces a new resource.
+- `ip_id` (String, Deprecated) Deprecated, removal planned in 3.6.0 (the list route it relies on sunsets on 1 March 2027). UUID of the underlying IP address to reserve. Leave it out and the platform picks a free address of the location (the address attribute shows it). When set it must be a free, non-reserved public IPv4 from the chosen location's available pool (the /static-ips/available endpoint, itself deprecated). Changing a configured value forces a new resource.
 - `location_id` (String) UUID of the location (hypervisor group) the IP belongs to. Static IPs must be enabled for this location (static_ip_enabled = true). Canonical replacement for hypervisor_group_id; exactly one of the two must be set. Changing this forces a new resource.
 
 ### Read-Only
