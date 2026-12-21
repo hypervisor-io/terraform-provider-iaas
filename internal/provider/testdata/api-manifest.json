@@ -14621,7 +14621,7 @@
         "status": "excluded",
         "reason": "UI form-data / browse helper, not a management action"
       },
-      "contract_notes": "Deprecated, removal planned in 3.6.0: every answer of the route carries `Deprecation: @1797811200` (RFC 9745) and `Sunset: Mon, 01 Mar 2027 00:00:00 GMT` (RFC 8594) headers (an earlier refusal such as authentication or a permission gate has none); the body is unchanged. Removal is planned in 3.6.0, which ships after the Sunset date. Choosing the address is no longer needed: POST /api/static-ips/allocate picks a free address when ip_id is left out."
+      "contract_notes": "Deprecated, removal planned in 3.6.0: every answer of the route carries `Deprecation: @1797811200` (RFC 9745) and `Sunset: Mon, 01 Mar 2027 00:00:00 GMT` (RFC 8594) headers (an earlier refusal such as authentication or a permission gate has none); the body is unchanged. Removal is planned in 3.6.0, which ships after the Sunset date. The location must be one the caller may use (the rule the allocate and create paths apply); any other location, a restricted one included, answers the same 422 validation error as an unknown location_id. Choosing the address is no longer needed: POST /api/static-ips/allocate picks a free address when ip_id is left out."
     },
     {
       "id": "user GET /api/static-ips/pool",
@@ -15223,7 +15223,7 @@
       "method": "GET",
       "path": "/api/vpc/locations",
       "surface": "user",
-      "contract_notes": "Each locations[] entry exposes the location slug alongside its UUID id and access flags.",
+      "contract_notes": "Each locations[] entry exposes the location slug alongside its UUID id and access flags. A Proxmox location with no Proxmox member is omitted (a create there answers 503 vpc_network_unavailable).",
       "opentofu": {
         "status": "covered",
         "type": "iaas_location"
