@@ -105,13 +105,21 @@ func (r *staticIPResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				},
 			},
 			"ip_id": schema.StringAttribute{
-				Required: true,
-				Description: "UUID of the underlying IP address to reserve. Must be a free, " +
-					"non-reserved public IPv4 from the chosen location's available pool. " +
-					"Obtain eligible ids from the /static-ips/available endpoint or the " +
-					"panel UI. Changing this forces a new resource.",
+				Optional: true,
+				Computed: true,
+				DeprecationMessage: "Choosing the address is deprecated and removal is planned in " +
+					"3.6.0: remove ip_id and the platform reserves a free address of the location. " +
+					"The address it picked is available as the address attribute. Existing " +
+					"configurations keep working until then.",
+				Description: "Deprecated, removal planned in 3.6.0. UUID of the underlying IP address to " +
+					"reserve. Leave it out and the platform picks a free address of the location " +
+					"(the address attribute shows it). When set it must be a free, non-reserved " +
+					"public IPv4 from the chosen location's available pool (the " +
+					"/static-ips/available endpoint, itself deprecated). Changing a configured " +
+					"value forces a new resource.",
 				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
+					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplaceIfConfigured(),
 				},
 			},
 			"hypervisor_group_id": schema.StringAttribute{
@@ -193,8 +201,8 @@ func (r *staticIPResource) Configure(_ context.Context, req resource.ConfigureRe
 	r.client = c
 }
 
-// Create allocates the static IP. ip_id and hypervisor_group_id are always
-// sent (both are required by the server). The allocate is synchronous - the
+// Create allocates the static IP. location_id is always sent; ip_id only when
+// configured (deprecated, removal planned in 3.6.0). The allocate is synchronous - the
 // response carries id and the nested ip object with the address directly, so
 // no task/waiter and no list-and-match read-back are needed.
 func (r *staticIPResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -205,8 +213,12 @@ func (r *staticIPResource) Create(ctx context.Context, req resource.CreateReques
 	}
 
 	body := map[string]any{
-		"ip_id":       plan.IpID.ValueString(),
 		"location_id": effectiveLocationID(plan.LocationID, plan.HypervisorGroupID),
+	}
+	// ip_id is deprecated (removal planned in 3.6.0): sent only when configured,
+	// so a configuration without it lets the platform pick the address.
+	if !plan.IpID.IsNull() && !plan.IpID.IsUnknown() && plan.IpID.ValueString() != "" {
+		body["ip_id"] = plan.IpID.ValueString()
 	}
 
 	obj, err := r.client.AllocateStaticIP(ctx, body)
@@ -296,6 +308,11 @@ func (r *staticIPResource) ImportState(ctx context.Context, req resource.ImportS
 // hypervisor_group_name is extracted from the nested hypervisor_group object.
 // status is read directly (server-mutable, no UseStateForUnknown).
 func staticIPStateFromAPI(obj map[string]any, prior staticIPModel) staticIPModel {
+	// ip_id is Optional+Computed: an unset prior is unknown on create, and the
+	// state must hold a known value after apply.
+	if prior.IpID.IsUnknown() {
+		prior.IpID = types.StringValue("")
+	}
 	return staticIPModel{
 		ID:                  stringFromAPI(obj, "id", prior.ID),
 		IpID:                stringFromAPI(obj, "ip_id", prior.IpID),

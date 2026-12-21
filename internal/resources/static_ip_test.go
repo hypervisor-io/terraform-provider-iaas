@@ -232,3 +232,63 @@ resource "iaas_static_ip" "test" {
 		},
 	})
 }
+
+// TestUnitStaticIP_withoutIPID proves the deprecated ip_id is optional: a
+// configuration that leaves it out sends no ip_id, and the address the
+// platform picked comes back into state (ip_id is computed).
+func TestUnitStaticIP_withoutIPID(t *testing.T) {
+	ensureTFBinary(t)
+	srv := acctest.NewMockServer(t)
+
+	const (
+		staticIPID = "44444444-4444-4444-4444-444444444444"
+		ipID       = "55555555-5555-5555-5555-555555555555"
+		groupID    = "66666666-6666-6666-6666-666666666666"
+	)
+	srv.Handle("POST", "/static-ips/allocate", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"success":   true,
+			"static_ip": staticIPObject(staticIPID, ipID, groupID, "203.0.113.10", "s", "US East", "allocated"),
+		})
+	})
+	srv.Handle("GET", "/static-ips", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"current_page": 1,
+			"data":         []any{staticIPObject(staticIPID, ipID, groupID, "203.0.113.10", "s", "US East", "allocated")},
+			"total":        1,
+		})
+	})
+	srv.Handle("DELETE", "/static-ip/"+staticIPID, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"success": true})
+	})
+
+	cfg := acctest.ProviderConfig(srv.Endpoint()) + `
+resource "iaas_static_ip" "test" {
+  location_id = "` + groupID + `"
+}
+`
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{
+				Config: cfg,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("iaas_static_ip.test", "ip_id", ipID),
+					resource.TestCheckResourceAttr("iaas_static_ip.test", "address", "203.0.113.10"),
+				),
+			},
+		},
+	})
+
+	allocates := srv.Requests("POST", "/static-ips/allocate")
+	if len(allocates) == 0 {
+		t.Fatal("expected a POST /static-ips/allocate")
+	}
+	var body map[string]any
+	if err := json.Unmarshal(allocates[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := body["ip_id"]; present {
+		t.Errorf("allocate body must not carry ip_id when it is not configured; got %v", body)
+	}
+}

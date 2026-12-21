@@ -52,6 +52,12 @@ func FromErr(summary string, err error) diag.Diagnostic {
 				"The request was not retried; use another VPC, or create the VPC again once the delete has finished.")
 		}
 		switch {
+		case apiErr.Reason == client.ReasonVpcNetworkUnavailable:
+			sb.WriteString("\nThis location cannot take the network right now and retrying will not help. " +
+				"The request was not retried; contact support.")
+		case apiErr.Reason == client.ReasonVpcSdnSyncFailed:
+			sb.WriteString("\nThe network could not be provisioned at this location. The provider retried a few times and the VPC was not kept; " +
+				"run the same command again later.")
 		case apiErr.Reason == client.ReasonVpcInUse || apiErr.Reason == client.ReasonVpcSubnetInUse:
 			sb.WriteString("\nDeletion did not start. Release the assigned addresses before trying again.")
 		case apiErr.RetryAfter > 0 && (apiErr.Reason == client.ReasonAddressReservationBusy || apiErr.Reason == client.ReasonConcurrentUpdateRetry):
