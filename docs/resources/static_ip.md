@@ -23,7 +23,7 @@ The Static IP API has no update endpoint, so changing any configurable attribute
 #   2. The chosen location must have static_ip_enabled = true.
 #
 # The platform picks a free address of the location; the address attribute shows it.
-# Choosing it with ip_id is deprecated (removal planned in 3.6.0, after the 1 March 2027 sunset of the list route) and is no longer needed.
+# Choosing it with ip_id is deprecated (removal planned in a release after 1 March 2027, the sunset date of the list route) and is no longer needed.
 #
 # Changing location_id forces a new resource (deallocate + re-allocate).
 # Deallocating an IP that is currently attached to an instance will fail - detach it first.
@@ -52,7 +52,7 @@ output "static_ip_status" {
 ### Optional
 
 - `hypervisor_group_id` (String, Deprecated) UUID of the hypervisor group (location) the IP belongs to. Static IPs must be enabled for this location (static_ip_enabled = true). Changing this forces a new resource.
-- `ip_id` (String, Deprecated) Deprecated, removal planned in 3.6.0 (the list route it relies on sunsets on 1 March 2027). UUID of the underlying IP address to reserve. Leave it out and the platform picks a free address of the location (the address attribute shows it). When set it must be a free, non-reserved public IPv4 from the chosen location's available pool (the /static-ips/available endpoint, itself deprecated). Changing a configured value forces a new resource.
+- `ip_id` (String, Deprecated) Deprecated, removal planned in a release after 1 March 2027 (the sunset date of the list route it relies on). UUID of the underlying IP address to reserve. Leave it out and the platform picks a free address of the location (the address attribute shows it). When set it must be a free, non-reserved public IPv4 from the chosen location's available pool (the /static-ips/available endpoint, itself deprecated). Changing a configured value forces a new resource.
 - `location_id` (String) UUID of the location (hypervisor group) the IP belongs to. Static IPs must be enabled for this location (static_ip_enabled = true). Canonical replacement for hypervisor_group_id; exactly one of the two must be set. Changing this forces a new resource.
 
 ### Read-Only

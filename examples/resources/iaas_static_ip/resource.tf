@@ -5,7 +5,7 @@
 #   2. The chosen location must have static_ip_enabled = true.
 #
 # The platform picks a free address of the location; the address attribute shows it.
-# Choosing it with ip_id is deprecated (removal planned in 3.6.0, after the 1 March 2027 sunset of the list route) and is no longer needed.
+# Choosing it with ip_id is deprecated (removal planned in a release after 1 March 2027, the sunset date of the list route) and is no longer needed.
 #
 # Changing location_id forces a new resource (deallocate + re-allocate).
 # Deallocating an IP that is currently attached to an instance will fail - detach it first.

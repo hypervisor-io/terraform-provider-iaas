@@ -108,10 +108,10 @@ func (r *staticIPResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				Optional: true,
 				Computed: true,
 				DeprecationMessage: "Choosing the address is deprecated and removal is planned in " +
-					"3.6.0: remove ip_id and the platform reserves a free address of the location. " +
+					"a release after 1 March 2027: remove ip_id and the platform reserves a free address of the location. " +
 					"The address it picked is available as the address attribute. Existing " +
 					"configurations keep working until then.",
-				Description: "Deprecated, removal planned in 3.6.0 (the list route it relies on sunsets on 1 March 2027). UUID of the underlying IP address to " +
+				Description: "Deprecated, removal planned in a release after 1 March 2027 (the sunset date of the list route it relies on). UUID of the underlying IP address to " +
 					"reserve. Leave it out and the platform picks a free address of the location " +
 					"(the address attribute shows it). When set it must be a free, non-reserved " +
 					"public IPv4 from the chosen location's available pool (the " +
@@ -202,7 +202,7 @@ func (r *staticIPResource) Configure(_ context.Context, req resource.ConfigureRe
 }
 
 // Create allocates the static IP. location_id is always sent; ip_id only when
-// configured (deprecated, removal planned in 3.6.0). The allocate is synchronous - the
+// configured (deprecated, removal planned in a release after 1 March 2027). The allocate is synchronous - the
 // response carries id and the nested ip object with the address directly, so
 // no task/waiter and no list-and-match read-back are needed.
 func (r *staticIPResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -215,7 +215,7 @@ func (r *staticIPResource) Create(ctx context.Context, req resource.CreateReques
 	body := map[string]any{
 		"location_id": effectiveLocationID(plan.LocationID, plan.HypervisorGroupID),
 	}
-	// ip_id is deprecated (removal planned in 3.6.0, after the 1 March 2027 sunset of the list route): sent only when configured,
+	// ip_id is deprecated (removal planned in a release after 1 March 2027, the sunset date of the list route): sent only when configured,
 	// so a configuration without it lets the platform pick the address.
 	if !plan.IpID.IsNull() && !plan.IpID.IsUnknown() && plan.IpID.ValueString() != "" {
 		body["ip_id"] = plan.IpID.ValueString()
