@@ -17,7 +17,10 @@ type cacheMock struct {
 	mu         sync.Mutex
 	subnetType string
 	plan       string
-	taskStatus string
+	taskStatus string // "failed" takes the resize back
+	old        bool   // an older panel: no resize_pending
+	pendingFor int    // reads that still show the resize as pending
+	left       int
 	resized    bool
 	deleted    bool
 	group      string
@@ -43,13 +46,17 @@ func (m *cacheMock) handle(srv *acctest.MockServer) {
 		if m.group != "" {
 			group = m.group
 		}
-		return map[string]any{
+		db := map[string]any{
 			"id": "db-1", "name": "c1", "engine": "valkey", "engine_version": "8.1", "db_plan_id": m.plan,
 			"vpc_id": "vpc-1", "vpc_subnet_id": "sub-1", "status": "active", "port": 6379, "instance_id": "vm-1",
 			"cache_topology": "standalone", "persistence_mode": persistence, "tls_mode": mode, "parameter_group_id": group,
 			"hypervisor_group_id": "loc-1", "location_id": "loc-1", "last_error": nil, "error_acknowledged": 1, "admin_user": "dbadmin",
 			"instance": map[string]any{"pending_restart": m.resized, "task_running": false},
 		}
+		if !m.old {
+			db["resize_pending"] = m.left > 0
+		}
+		return db
 	}
 	on := func(method, path string, h func(r *http.Request) (int, any)) {
 		srv.Handle(method, path, func(w http.ResponseWriter, r *http.Request) {
@@ -72,25 +79,33 @@ func (m *cacheMock) handle(srv *acctest.MockServer) {
 		if m.deleted {
 			return 404, map[string]any{"message": "Managed Database not found"}
 		}
-		return 200, map[string]any{"success": true, "managed_database": row()}
+		db := row()
+		if m.left > 0 {
+			if m.left--; m.left == 0 && m.taskStatus == "failed" {
+				m.plan = "plan-1"
+			}
+		}
+		return 200, map[string]any{"success": true, "managed_database": db}
 	})
 	on("PATCH", "/database/db-1/resize", func(*http.Request) (int, any) {
-		m.resized = true
-		if m.taskStatus != "failed" {
-			m.plan = "plan-2"
-		}
+		m.resized, m.left, m.plan = true, m.pendingFor, "plan-2"
 		return 200, map[string]any{"success": true, "restart_required": true, "message": "Resize started."}
 	})
 	on("GET", "/tasks", func(*http.Request) (int, any) {
 		tasks := []any{}
 		if m.resized {
-			tasks = append(tasks, map[string]any{"id": "t-1", "name": "Resizing managed database", "status": m.taskStatus})
+			tasks = append(tasks, map[string]any{"id": "t-1", "name": "Resizing managed database", "message": "The server refused the new size."})
 		}
 		return 200, map[string]any{"data": tasks}
 	})
 	on("PATCH", "/database/db-1/parameter-group", func(*http.Request) (int, any) {
 		m.group = "pg-1"
 		return 200, map[string]any{"success": true}
+	})
+	on("POST", "/database/primary-1/replica", func(*http.Request) (int, any) {
+		m.createBody = map[string]any{}
+		m.plan, m.deleted = "plan-1", false
+		return 200, map[string]any{"success": true, "replica": map[string]any{"id": "db-1", "status": "deploying"}}
 	})
 	on("DELETE", "/database/db-1", func(*http.Request) (int, any) {
 		m.deleted = true
@@ -116,7 +131,7 @@ func TestUnitManagedDatabase_cacheFieldsAndResize(t *testing.T) {
 	ensureTFBinary(t)
 	t.Setenv("IAAS_INSTANCE_POLL_INTERVAL", "1ms")
 	srv := acctest.NewMockServer(t)
-	m := &cacheMock{subnetType: "private", taskStatus: "completed"}
+	m := &cacheMock{subnetType: "private", pendingFor: 3}
 	m.handle(srv)
 	const name = "iaas_managed_database.test"
 	fields := `
@@ -158,7 +173,7 @@ func TestUnitManagedDatabase_failedResizeKeepsThePlan(t *testing.T) {
 	ensureTFBinary(t)
 	t.Setenv("IAAS_INSTANCE_POLL_INTERVAL", "1ms")
 	srv := acctest.NewMockServer(t)
-	m := &cacheMock{subnetType: "public", taskStatus: "failed"}
+	m := &cacheMock{subnetType: "public", taskStatus: "failed", pendingFor: 3}
 	m.handle(srv)
 	const name = "iaas_managed_database.test"
 
@@ -175,7 +190,7 @@ func TestUnitManagedDatabase_failedResizeKeepsThePlan(t *testing.T) {
 			},
 			{
 				Config:      cacheConfig(srv.Endpoint(), "plan-2", ""),
-				ExpectError: regexp.MustCompile(`previous plan and\s+price\s+are\s+back`),
+				ExpectError: regexp.MustCompile(`previous\s+plan\s+and\s+price\s+are\s+back`),
 			},
 			{
 				Config: cacheConfig(srv.Endpoint(), "plan-1", ""),
@@ -216,6 +231,89 @@ resource "iaas_managed_database" "test" {
 				ExpectError: regexp.MustCompile(`value must be one of`)},
 			{Config: cacheConfig(srv.Endpoint(), "plan-1", `  cache_topology = "cluster"`), PlanOnly: true,
 				ExpectError: regexp.MustCompile(`value must be one of`)},
+		},
+	})
+}
+
+func TestUnitManagedDatabase_resizeOnOlderPanel(t *testing.T) {
+	ensureTFBinary(t)
+	t.Setenv("IAAS_INSTANCE_POLL_INTERVAL", "1ms")
+	srv := acctest.NewMockServer(t)
+	m := &cacheMock{subnetType: "private", old: true}
+	m.handle(srv)
+
+	resource.Test(t, resource.TestCase{
+		IsUnitTest:               true,
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{Config: cacheConfig(srv.Endpoint(), "plan-1", "")},
+			{
+				Config: cacheConfig(srv.Endpoint(), "plan-2", ""),
+				Check:  resource.TestCheckResourceAttr("iaas_managed_database.test", "db_plan_id", "plan-2"),
+			},
+		},
+	})
+}
+
+// A refresh never stores a plan that is not proven.
+func TestUnitManagedDatabase_refreshKeepsThePlanWhilePending(t *testing.T) {
+	ensureTFBinary(t)
+	srv := acctest.NewMockServer(t)
+	m := &cacheMock{subnetType: "private"}
+	m.handle(srv)
+	const name = "iaas_managed_database.test"
+
+	resource.Test(t, resource.TestCase{
+		IsUnitTest:               true,
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{Config: cacheConfig(srv.Endpoint(), "plan-1", "")},
+			// Another actor's resize is pending: state keeps plan-1, so nothing to change.
+			{
+				PreConfig: func() {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					m.plan, m.left = "plan-2", 1000
+				},
+				Config: cacheConfig(srv.Endpoint(), "plan-1", ""),
+				Check:  resource.TestCheckResourceAttr(name, "db_plan_id", "plan-1"),
+			},
+			{
+				PreConfig: func() {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					m.left = 0
+				},
+				Config: cacheConfig(srv.Endpoint(), "plan-2", ""),
+				Check:  resource.TestCheckResourceAttr(name, "db_plan_id", "plan-2"),
+			},
+		},
+	})
+}
+
+func TestUnitDBReplica_failedResizeKeepsThePlan(t *testing.T) {
+	ensureTFBinary(t)
+	t.Setenv("IAAS_INSTANCE_POLL_INTERVAL", "1ms")
+	srv := acctest.NewMockServer(t)
+	m := &cacheMock{subnetType: "private", taskStatus: "failed", pendingFor: 3}
+	m.handle(srv)
+	config := func(plan string) string {
+		return acctest.ProviderConfig(srv.Endpoint()) + `
+resource "iaas_db_replica" "test" {
+  primary_id    = "primary-1"
+  db_plan_id    = "` + plan + `"
+  vpc_subnet_id = "sub-1"
+}
+`
+	}
+
+	resource.Test(t, resource.TestCase{
+		IsUnitTest:               true,
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{Config: config("plan-1")},
+			{Config: config("plan-2"), ExpectError: regexp.MustCompile(`previous\s+plan\s+and\s+price\s+are\s+back`)},
+			{Config: config("plan-1"), Check: resource.TestCheckResourceAttr("iaas_db_replica.test", "db_plan_id", "plan-1")},
 		},
 	})
 }

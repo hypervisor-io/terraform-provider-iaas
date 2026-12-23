@@ -294,6 +294,7 @@ func (r *dbReplicaResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 
+	resp.Diagnostics.Append(unprovenPlanWarning(obj)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, dbReplicaStateFromAPI(obj, state))...)
 }
 
@@ -309,8 +310,8 @@ func (r *dbReplicaResource) Update(ctx context.Context, req resource.UpdateReque
 
 	id := state.ID.ValueString()
 	if !plan.DBPlanID.Equal(state.DBPlanID) {
-		if _, err := r.client.ResizeManagedDatabase(ctx, id, map[string]any{"db_plan_id": plan.DBPlanID.ValueString()}); err != nil {
-			resp.Diagnostics.Append(diagFromErr("Error resizing database replica", err))
+		resp.Diagnostics.Append(resizeDatabaseAndWait(ctx, r.client, id, plan.DBPlanID.ValueString(), plan.Timeouts, "Error resizing database replica")...)
+		if resp.Diagnostics.HasError() {
 			return
 		}
 	}
@@ -392,7 +393,7 @@ func dbReplicaStateFromAPI(obj map[string]any, prior dbReplicaModel) dbReplicaMo
 		ID:          stringFromAPI(obj, "id", prior.ID),
 		PrimaryID:   stringOrPrior(obj, "primary_database_id", prior.PrimaryID),
 		Name:        stringFromAPI(obj, "name", prior.Name),
-		DBPlanID:    stringOrPrior(obj, "db_plan_id", prior.DBPlanID),
+		DBPlanID:    provenPlanFromAPI(obj, prior.DBPlanID),
 		VPCSubnetID: optionalStringFromAPI(obj, "vpc_subnet_id", prior.VPCSubnetID),
 
 		Status:            stringFromAPI(obj, "status", prior.Status),

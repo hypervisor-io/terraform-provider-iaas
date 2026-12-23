@@ -548,6 +548,7 @@ func (r *managedDatabaseResource) Read(ctx context.Context, req resource.ReadReq
 		return
 	}
 
+	resp.Diagnostics.Append(unprovenPlanWarning(obj)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, managedDatabaseStateFromAPI(obj, state))...)
 }
 
@@ -566,28 +567,13 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 
 	id := state.ID.ValueString()
 
-	// Resize in place when the plan changed, and wait for the outcome: a resize
-	// that fails is taken back by the panel, so the new plan is stored only once
-	// it is proven.
+	// Resize in place when the plan changed, and wait for the outcome.
 	if !plan.DBPlanID.Equal(state.DBPlanID) {
-		updateTimeout, diags := plan.Timeouts.Update(ctx, defaultUpdateTimeout)
-		resp.Diagnostics.Append(diags...)
+		resp.Diagnostics.Append(resizeDatabaseAndWait(ctx, r.client, id, plan.DBPlanID.ValueString(), plan.Timeouts, "Error resizing managed database")...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		resizeCtx, cancel := context.WithTimeout(ctx, updateTimeout)
-		result, err := r.client.ResizeManagedDatabaseAndWait(resizeCtx, id, plan.DBPlanID.ValueString(), pollInterval())
-		cancel()
-		if err != nil {
-			resp.Diagnostics.Append(diagFromErr("Error resizing managed database", err))
-			return
-		}
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("db_plan_id"), plan.DBPlanID)...)
-		if result.RestartRequired {
-			resp.Diagnostics.AddWarning("Managed database restart required",
-				"The new size takes effect after the database server is stopped and started: use Restart on "+
-					"this database in the panel (a few minutes of downtime).")
-		}
 	}
 
 	// ── Engine version upgrade (T9) ──────────────────────────────────────────
@@ -786,7 +772,7 @@ func managedDatabaseStateFromAPI(obj map[string]any, prior managedDatabaseModel)
 		Name:          stringOrPrior(obj, "name", prior.Name),
 		Engine:        stringOrPrior(obj, "engine", prior.Engine),
 		EngineVersion: stringOrPrior(obj, "engine_version", prior.EngineVersion),
-		DBPlanID:      stringOrPrior(obj, "db_plan_id", prior.DBPlanID),
+		DBPlanID:      provenPlanFromAPI(obj, prior.DBPlanID),
 		VPCID:         stringOrPrior(obj, "vpc_id", prior.VPCID),
 
 		// vpc_subnet_id IS returned by SHOW; preserve prior when absent.

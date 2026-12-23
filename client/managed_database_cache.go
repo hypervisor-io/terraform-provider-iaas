@@ -22,8 +22,9 @@ import (
 // "port" field stays 6379: use ManagedDatabaseConnectionPort.
 //
 // A resize is only queued by the API. The new plan is billed when its node tasks
-// are done; a failed resize puts the previous plan and price back. The SHOW
-// payload has no pending flag, so ResizeManagedDatabaseAndWait follows the tasks.
+// are done; a failed resize puts the previous plan and price back. Every database
+// response carries resize_pending: true while db_plan_id is not proven. An older
+// panel does not send it.
 
 // CacheTLSPort is the port of a cache that requires TLS.
 const CacheTLSPort = 6380
@@ -100,6 +101,13 @@ func (c *Client) RestartManagedDatabaseWithMessage(ctx context.Context, id strin
 	return message, nil
 }
 
+// ManagedDatabaseResizePending reports whether the shown plan is not proven yet.
+// known is false on an older panel, which does not send the field.
+func ManagedDatabaseResizePending(db map[string]any) (pending, known bool) {
+	v, known := db["resize_pending"]
+	return truthy(v), known
+}
+
 // ManagedDatabaseResize is the outcome of a resize that finished.
 type ManagedDatabaseResize struct {
 	Database        map[string]any
@@ -112,10 +120,16 @@ type ManagedDatabaseResize struct {
 type ResizeFailedError struct {
 	DatabaseID    string
 	RequestedPlan string
+	// Reason is the failed task's message, else the database's last_error.
+	Reason string
 }
 
 func (e *ResizeFailedError) Error() string {
-	return fmt.Sprintf("resize of managed database %s to plan %s failed: the previous plan and price are back; see the database's last_error", e.DatabaseID, e.RequestedPlan)
+	msg := fmt.Sprintf("resize of managed database %s to plan %s failed: the previous plan and price are back", e.DatabaseID, e.RequestedPlan)
+	if e.Reason != "" {
+		msg += ": " + e.Reason
+	}
+	return msg
 }
 
 // ResizeUnconfirmedError is a resize the panel accepted whose outcome was not
@@ -133,44 +147,47 @@ func (e *ResizeUnconfirmedError) Error() string {
 func (e *ResizeUnconfirmedError) Unwrap() error { return e.Cause }
 
 // ResizeManagedDatabaseAndWait resizes a database and returns only once the new
-// size is proven. While an earlier change is still pending (task_running,
-// resize_pending, restart_pending) the request is sent again every interval. ctx
-// bounds the whole call.
+// size is proven (resize_pending false with the requested plan). While an earlier
+// change is still pending (task_running, resize_pending, restart_pending) the
+// request is sent again every interval; a resize to the same plan that is already
+// pending is only waited for. ctx bounds the whole call.
 //
-// The outcome comes from the tasks the resize created. When they cannot be read (a
-// token without task access) the database must be idle for twelve intervals.
+// An older panel sends no resize_pending: there the database must keep the plan
+// and be idle for twelve intervals.
 func (c *Client) ResizeManagedDatabaseAndWait(ctx context.Context, id, planID string, interval time.Duration) (ManagedDatabaseResize, error) {
 	var out ManagedDatabaseResize
 	if id == "" {
 		return out, fmt.Errorf("ResizeManagedDatabase: empty id")
 	}
-	// Only names the instance whose tasks are followed, so a failed read never
-	// stops the resize: the PATCH gives the answer that matters.
+	// A failed read never stops the resize: the PATCH gives the answer that matters.
 	current, _ := c.GetManagedDatabase(ctx, id)
 	instanceID, _ := current["instance_id"].(string)
-	before, readable := c.resizeTasks(ctx, instanceID)
+	// Failures that are already there, so a reason is never taken from an old resize.
+	before := c.failedResizeTasks(ctx, instanceID)
 
-	var top map[string]any
-	var err error
-	for {
-		top, err = c.doItem(ctx, "PATCH", "/database/"+url.PathEscape(id)+"/resize", map[string]any{"db_plan_id": planID}, "")
-		if err == nil {
-			break
+	restart := false
+	if pending, _ := ManagedDatabaseResizePending(current); !pending || current["db_plan_id"] != planID {
+		var top map[string]any
+		var err error
+		for {
+			top, err = c.doItem(ctx, "PATCH", "/database/"+url.PathEscape(id)+"/resize", map[string]any{"db_plan_id": planID}, "")
+			if err == nil {
+				break
+			}
+			if !isPendingChange(err) {
+				return out, err
+			}
+			if waitErr := sleepContext(ctx, interval); waitErr != nil {
+				return out, fmt.Errorf("another change of the database did not finish in time, nothing was resized: %w", err)
+			}
 		}
-		if !isPendingChange(err) {
-			return out, err
-		}
-		if waitErr := sleepContext(ctx, interval); waitErr != nil {
-			return out, fmt.Errorf("another change of the database did not finish in time, nothing was resized: %w", err)
-		}
+		out.Message, _ = top["message"].(string)
+		restart, _ = top["restart_required"].(bool)
 	}
-	out.Message, _ = top["message"].(string)
-	restart, _ := top["restart_required"].(bool)
 
 	unconfirmed := func(cause error) (ManagedDatabaseResize, error) {
 		return out, &ResizeUnconfirmedError{DatabaseID: id, RequestedPlan: planID, Cause: cause}
 	}
-	failed := &ResizeFailedError{DatabaseID: id, RequestedPlan: planID}
 	quiet, readErrors := 0, 0
 	for {
 		db, err := c.GetManagedDatabase(ctx, id)
@@ -180,31 +197,24 @@ func (c *Client) ResizeManagedDatabaseAndWait(ctx context.Context, id, planID st
 			}
 		} else {
 			readErrors = 0
-			if plan, _ := db["db_plan_id"].(string); plan != "" && plan != planID {
-				return out, failed
-			}
-			open, seen := false, false
-			if readable {
-				tasks, ok := c.resizeTasks(ctx, instanceID)
-				for taskID, status := range tasks {
-					if _, old := before[taskID]; old || !ok {
-						continue
-					}
-					seen = true
-					switch status {
-					case "failed", "cancelled", "canceled":
-						return out, failed
-					case "done", "completed":
-					default:
-						open = true
+			pending, known := ManagedDatabaseResizePending(db)
+			plan, _ := db["db_plan_id"].(string)
+			// The plan and the flag change together, so a different plan is final.
+			if plan != "" && plan != planID && !pending {
+				failed := &ResizeFailedError{DatabaseID: id, RequestedPlan: planID}
+				failed.Reason, _ = db["last_error"].(string)
+				for taskID, message := range c.failedResizeTasks(ctx, instanceID) {
+					if _, old := before[taskID]; !old && message != "" {
+						failed.Reason = message
 					}
 				}
+				return out, failed
 			}
 			instance, _ := db["instance"].(map[string]any)
 			switch {
-			case seen && !open:
+			case known && !pending:
 				quiet = 12
-			case seen || truthy(instance["task_running"]):
+			case known || truthy(instance["task_running"]):
 				quiet = 0
 			default:
 				quiet++
@@ -221,34 +231,35 @@ func (c *Client) ResizeManagedDatabaseAndWait(ctx context.Context, id, planID st
 	}
 }
 
-// resizeTasks maps the id of every resize task of the database's instance to its
-// status. ok is false when the tasks cannot be read.
-func (c *Client) resizeTasks(ctx context.Context, instanceID string) (map[string]string, bool) {
+// failedResizeTasks maps the id of every failed resize task of the database's
+// instance to its message. Only used to say why a resize failed: a token without
+// task access just gets no message from here.
+func (c *Client) failedResizeTasks(ctx context.Context, instanceID string) map[string]string {
+	failed := map[string]string{}
 	if instanceID == "" {
-		return nil, false
+		return failed
 	}
-	q := url.Values{"instance_id": {instanceID}, "per_page": {"100"}}
+	q := url.Values{"instance_id": {instanceID}, "status": {"failed"}, "per_page": {"100"}}
 	resp, raw, err := c.do(ctx, "GET", "/tasks?"+q.Encode(), nil)
 	if err != nil || responseError(resp, raw) != nil {
-		return nil, false
+		return failed
 	}
 	var page struct {
 		Data []struct {
-			ID     string `json:"id"`
-			Name   string `json:"name"`
-			Status string `json:"status"`
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+			Message string `json:"message"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(raw, &page) != nil {
-		return nil, false
+		return failed
 	}
-	tasks := map[string]string{}
 	for _, t := range page.Data {
 		if t.Name == "Resizing managed database" || strings.HasPrefix(t.Name, "Modify Disk - ") {
-			tasks[t.ID] = t.Status
+			failed[t.ID] = t.Message
 		}
 	}
-	return tasks, true
+	return failed
 }
 
 func isPendingChange(err error) bool {

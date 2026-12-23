@@ -10,15 +10,21 @@ import (
 	"time"
 )
 
+type resizeStep struct {
+	plan    string
+	pending bool
+}
+
 type resizeScript struct {
 	refusals   []string // 409 reasons answered before the PATCH is accepted
 	restart    bool
-	plans      []string // db_plan_id of each GET after the PATCH (last one repeats)
-	tasks      []string // status of the resize task per task read (last one repeats); nil = no task access
-	busy       int      // GETs after the PATCH that report a running task
+	old        bool         // an older panel: no resize_pending
+	already    bool         // the resize is pending before the call
+	steps      []resizeStep // each GET after the PATCH (last one repeats)
+	busy       int          // GETs after the PATCH that report a running task
+	noTasks    bool         // no task access
 	patches    int
 	reads      int
-	taskReads  int
 	wasPatched bool
 }
 
@@ -41,25 +47,29 @@ func (s *resizeScript) client(t *testing.T) *Client {
 			s.wasPatched = true
 			write(200, map[string]any{"success": true, "restart_required": s.restart, "message": "Resize started."})
 		case r.Method == "GET" && r.URL.Path == "/api/database/db-1":
-			plan, busy := "plan-old", false
-			if s.wasPatched {
-				plan = s.plans[min(s.reads, len(s.plans)-1)]
+			step, busy := resizeStep{plan: "plan-old"}, false
+			if s.wasPatched || (s.already && s.reads > 0) {
+				step = s.steps[min(s.reads-btoi(s.already), len(s.steps)-1)]
 				busy = s.reads < s.busy
 				s.reads++
+			} else if s.already {
+				step = resizeStep{"plan-new", true}
+				s.reads++
 			}
-			write(200, map[string]any{"success": true, "managed_database": map[string]any{
-				"id": "db-1", "instance_id": "vm-1", "db_plan_id": plan, "instance": map[string]any{"task_running": busy},
-			}})
+			db := map[string]any{"id": "db-1", "instance_id": "vm-1", "db_plan_id": step.plan,
+				"last_error": "[resize] The resize did not complete.", "instance": map[string]any{"task_running": busy}}
+			if !s.old {
+				db["resize_pending"] = step.pending
+			}
+			write(200, map[string]any{"success": true, "managed_database": db})
 		case r.URL.Path == "/api/tasks":
-			if s.tasks == nil {
+			if s.noTasks {
 				write(403, map[string]any{"message": "forbidden"})
 				return
 			}
-			data := []any{map[string]any{"id": "old", "name": "Resizing managed database", "status": "failed"}}
+			data := []any{map[string]any{"id": "old", "name": "Resizing managed database", "message": "an old failure"}}
 			if s.wasPatched {
-				data = append(data, map[string]any{"id": "new", "name": "Resizing managed database",
-					"status": s.tasks[min(s.taskReads, len(s.tasks)-1)]})
-				s.taskReads++
+				data = append(data, map[string]any{"id": "new", "name": "Resizing managed database", "message": "The server refused the new size."})
 			}
 			write(200, map[string]any{"data": data})
 		default:
@@ -70,6 +80,13 @@ func (s *resizeScript) client(t *testing.T) *Client {
 	return New(srv.URL+"/api", "tok", 10*time.Second, false)
 }
 
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 func (s *resizeScript) run(t *testing.T) (ManagedDatabaseResize, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -77,43 +94,63 @@ func (s *resizeScript) run(t *testing.T) (ManagedDatabaseResize, error) {
 	return s.client(t).ResizeManagedDatabaseAndWait(ctx, "db-1", "plan-new", time.Millisecond)
 }
 
-func TestResizeManagedDatabaseAndWaitSucceedsWhenTheTaskIsDone(t *testing.T) {
-	s := &resizeScript{restart: true, plans: []string{"plan-new"}, tasks: []string{"pending", "started", "completed"}}
+var (
+	pendingStep    = resizeStep{"plan-new", true}
+	doneStep       = resizeStep{"plan-new", false}
+	rolledBackStep = resizeStep{"plan-old", false}
+)
+
+func TestResizeManagedDatabaseAndWaitPendingThenDone(t *testing.T) {
+	s := &resizeScript{restart: true, steps: []resizeStep{pendingStep, pendingStep, doneStep}}
 	out, err := s.run(t)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !out.RestartRequired || out.Database["db_plan_id"] != "plan-new" || out.Message != "Resize started." || s.taskReads != 3 {
-		t.Fatalf("out = %+v, task reads = %d", out, s.taskReads)
+	// One read before the PATCH is not counted: two pending, then done.
+	if !out.RestartRequired || out.Database["db_plan_id"] != "plan-new" || out.Message != "Resize started." || s.reads != 3 {
+		t.Fatalf("out = %+v, reads = %d", out, s.reads)
 	}
 }
 
-func TestResizeManagedDatabaseAndWaitReportsAFailedResize(t *testing.T) {
-	for name, s := range map[string]*resizeScript{
-		"failed task":                {plans: []string{"plan-new"}, tasks: []string{"pending", "failed"}},
-		"plan put back":              {plans: []string{"plan-new", "plan-old"}, tasks: []string{"pending"}},
-		"plan put back without task": {plans: []string{"plan-new", "plan-old"}, busy: 1},
-	} {
+func TestResizeManagedDatabaseAndWaitPendingThenRolledBack(t *testing.T) {
+	for noTasks, want := range map[bool]string{false: "The server refused the new size.", true: "[resize] The resize did not complete."} {
+		s := &resizeScript{steps: []resizeStep{pendingStep, rolledBackStep}, noTasks: noTasks}
 		_, err := s.run(t)
 		var failed *ResizeFailedError
-		if !errors.As(err, &failed) {
-			t.Errorf("%s: err = %v, want ResizeFailedError", name, err)
+		if !errors.As(err, &failed) || failed.Reason != want {
+			t.Errorf("noTasks %v: err = %v, want reason %q", noTasks, err, want)
 		}
 	}
 }
 
-func TestResizeManagedDatabaseAndWaitWithoutTaskAccessNeedsAQuietDatabase(t *testing.T) {
-	s := &resizeScript{plans: []string{"plan-new"}, busy: 3}
+func TestResizeManagedDatabaseAndWaitOnAnOlderPanel(t *testing.T) {
+	s := &resizeScript{old: true, steps: []resizeStep{doneStep}, busy: 3}
 	if _, err := s.run(t); err != nil {
 		t.Fatal(err)
 	}
 	if s.reads < 15 {
 		t.Fatalf("reads = %d, want 3 busy and 12 quiet", s.reads)
 	}
+	s = &resizeScript{old: true, steps: []resizeStep{doneStep, rolledBackStep}, busy: 1}
+	_, err := s.run(t)
+	var failed *ResizeFailedError
+	if !errors.As(err, &failed) {
+		t.Fatalf("err = %v, want ResizeFailedError", err)
+	}
+}
+
+func TestResizeManagedDatabaseAndWaitJoinsAPendingResize(t *testing.T) {
+	s := &resizeScript{already: true, steps: []resizeStep{pendingStep, doneStep}}
+	if _, err := s.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if s.patches != 0 {
+		t.Fatalf("patches = %d, want none", s.patches)
+	}
 }
 
 func TestResizeManagedDatabaseAndWaitRetriesPendingRefusals(t *testing.T) {
-	s := &resizeScript{refusals: []string{"resize_pending", "restart_pending", "task_running"}, plans: []string{"plan-new"}, tasks: []string{"done"}}
+	s := &resizeScript{refusals: []string{"resize_pending", "restart_pending", "task_running"}, steps: []resizeStep{doneStep}}
 	if _, err := s.run(t); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +171,7 @@ func TestResizeManagedDatabaseAndWaitDoesNotRetryOtherRefusals(t *testing.T) {
 }
 
 func TestResizeManagedDatabaseAndWaitReportsAnUnknownOutcome(t *testing.T) {
-	s := &resizeScript{plans: []string{"plan-new"}, tasks: []string{"pending"}}
+	s := &resizeScript{steps: []resizeStep{pendingStep}}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 	_, err := s.client(t).ResizeManagedDatabaseAndWait(ctx, "db-1", "plan-new", time.Millisecond)

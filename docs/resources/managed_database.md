@@ -12,7 +12,7 @@ Manages a managed database (MySQL, MariaDB, or PostgreSQL) backed by a dedicated
 
 ## Example Usage
 
-A resize is billed when its node task is done. The apply waits for that; when the resize fails, the previous plan and price are back, the apply reports an error and state keeps the previous plan. A resize refused with `task_running`, `resize_pending` or `restart_pending` is sent again within `timeouts.update`. When the new size waits for a restart, `restart_required` is true: use Restart on the database in the panel, which can be refused with `task_running`, `database_busy`, `resize_pending`, `restart_pending`, `database_suspended`, `insufficient_host_memory`, `restart_refused` or `start_refused`; nothing is stopped by a refusal.
+A resize is billed when its node task is done. The apply waits for that; when the resize fails, the previous plan and price are back, the apply reports an error and state keeps the previous plan. While `resize_pending` is true a refresh keeps the plan in state and warns. A resize refused with `task_running`, `resize_pending` or `restart_pending` is sent again within `timeouts.update`. When the new size waits for a restart, `restart_required` is true: use Restart on the database in the panel, which can be refused with `task_running`, `database_busy`, `resize_pending`, `restart_pending`, `database_suspended`, `insufficient_host_memory`, `restart_refused` or `start_refused`; nothing is stopped by a refusal.
 
 For Valkey and Redis, create can be refused with `cache_not_supported_on_location`, `cache_topology_not_supported` (422) or `node_upgrade_required` (409). ACL users are managed in the panel.
 
