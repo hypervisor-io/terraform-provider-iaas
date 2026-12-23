@@ -141,14 +141,17 @@ func (e *ResizeUnconfirmedError) Unwrap() error { return e.Cause }
 // token without task access) the database must be idle for twelve intervals.
 func (c *Client) ResizeManagedDatabaseAndWait(ctx context.Context, id, planID string, interval time.Duration) (ManagedDatabaseResize, error) {
 	var out ManagedDatabaseResize
-	current, err := c.GetManagedDatabase(ctx, id)
-	if err != nil {
-		return out, err
+	if id == "" {
+		return out, fmt.Errorf("ResizeManagedDatabase: empty id")
 	}
+	// Only names the instance whose tasks are followed, so a failed read never
+	// stops the resize: the PATCH gives the answer that matters.
+	current, _ := c.GetManagedDatabase(ctx, id)
 	instanceID, _ := current["instance_id"].(string)
 	before, readable := c.resizeTasks(ctx, instanceID)
 
 	var top map[string]any
+	var err error
 	for {
 		top, err = c.doItem(ctx, "PATCH", "/database/"+url.PathEscape(id)+"/resize", map[string]any{"db_plan_id": planID}, "")
 		if err == nil {
