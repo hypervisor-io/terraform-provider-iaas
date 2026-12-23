@@ -51,8 +51,7 @@ var (
 //	  wal_buffers               → 'MB'
 //	  max_wal_size              → 'MB'
 //
-//	valkey / redis suffix-bearing keys  (suffix 'mb'):
-//	  active-defrag-ignore-bytes → 'mb'
+//	valkey / redis have no suffix-bearing keys.
 //
 // mariadb inherits all mysql params (array_merge in PHP) and adds no new
 // suffix-bearing keys of its own.
@@ -72,12 +71,6 @@ var suffixBearingKeys = map[string]map[string]struct{}{
 		"max_allowed_packet":       {},
 		"tmp_table_size":           {},
 		"max_heap_table_size":      {},
-	},
-	"valkey": {
-		"active-defrag-ignore-bytes": {},
-	},
-	"redis": {
-		"active-defrag-ignore-bytes": {},
 	},
 	"postgresql": {
 		"shared_buffers":       {},
