@@ -6083,7 +6083,7 @@
       "method": "GET",
       "path": "/api/v1/s3/bucket/{bucketId}",
       "surface": "admin",
-      "contract_notes": "The bucket carries user, s3_server and plan, plus delete_state (null, deleting, failed) and delete_error (typed kind) so an asynchronous delete that failed is visible. An unknown or deleted id answers 404 {success:false, message:\"Bucket not found\"}.",
+      "contract_notes": "The bucket carries user, s3_server and plan, plus delete_state (null, deleting, failed) and delete_error (typed kind) so an asynchronous delete that failed is visible. An unknown or deleted id answers 404 {success:false, message:\"Bucket not found\"}. s3_server carries customer_endpoint and bandwidth_metered; when bandwidth_metered is false the bandwidth fields are stored values that nothing measures or enforces.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -6201,7 +6201,7 @@
       "method": "GET",
       "path": "/api/v1/s3/buckets",
       "surface": "admin",
-      "contract_notes": "Each bucket carries user, s3_server and plan.",
+      "contract_notes": "Each bucket carries user, s3_server and plan. s3_server carries customer_endpoint and bandwidth_metered; when bandwidth_metered is false the bandwidth fields are stored values that nothing measures or enforces.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -6317,6 +6317,7 @@
       "method": "GET",
       "path": "/api/v1/s3/server/{s3ServerId}",
       "surface": "admin",
+      "contract_notes": "customer_url (optional, string or null) is the address customers use, one URL http(s)://host[:port] without path (a bare host means https; anything else answers 422 with errors.customer_url; blank clears it). Each server carries customer_url, customer_endpoint (that address, else endpoint), bandwidth_metered (false: the server has never delivered per-bucket traffic, bandwidth is unmetered) and needs_customer_address.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -6331,7 +6332,7 @@
       "method": "PATCH",
       "path": "/api/v1/s3/server/{s3ServerId}",
       "surface": "admin",
-      "contract_notes": "vm_password: null or blank keeps the stored Victoria password. Changing vm_url or vm_username to a non-empty destination without a freshly supplied vm_password answers 422 with errors.vm_password; emptying vm_url drops the stored password. A saved change answers 200 with success true even when the storage server cannot be reached: the body then carries warning and warning_reason \"server_check_failed\" (the server status holds an error marker until the next check). verify_tls (boolean, default true) controls certificate verification when ssl is on; false is for self-signed lab servers only (rc alias set --insecure).",
+      "contract_notes": "vm_password: null or blank keeps the stored Victoria password. Changing vm_url or vm_username to a non-empty destination without a freshly supplied vm_password answers 422 with errors.vm_password; emptying vm_url drops the stored password. A saved change answers 200 with success true even when the storage server cannot be reached: the body then carries warning and warning_reason \"server_check_failed\" (the server status holds an error marker until the next check). verify_tls (boolean, default true) controls certificate verification when ssl is on; false is for self-signed lab servers only (rc alias set --insecure). customer_url (optional, string or null) is the address customers use, one URL http(s)://host[:port] without path (a bare host means https; anything else answers 422 with errors.customer_url; blank clears it). Each server carries customer_url, customer_endpoint (that address, else endpoint), bandwidth_metered (false: the server has never delivered per-bucket traffic, bandwidth is unmetered) and needs_customer_address.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -6346,6 +6347,7 @@
       "method": "GET",
       "path": "/api/v1/s3/servers",
       "surface": "admin",
+      "contract_notes": "customer_url (optional, string or null) is the address customers use, one URL http(s)://host[:port] without path (a bare host means https; anything else answers 422 with errors.customer_url; blank clears it). Each server carries customer_url, customer_endpoint (that address, else endpoint), bandwidth_metered (false: the server has never delivered per-bucket traffic, bandwidth is unmetered) and needs_customer_address.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -6360,7 +6362,7 @@
       "method": "POST",
       "path": "/api/v1/s3/servers",
       "surface": "admin",
-      "contract_notes": "verify_tls (boolean, default true) controls certificate verification when ssl is on; false is for self-signed lab servers only (rc alias set --insecure).",
+      "contract_notes": "verify_tls (boolean, default true) controls certificate verification when ssl is on; false is for self-signed lab servers only (rc alias set --insecure). customer_url (optional, string or null) is the address customers use, one URL http(s)://host[:port] without path (a bare host means https; anything else answers 422 with errors.customer_url; blank clears it). Each server carries customer_url, customer_endpoint (that address, else endpoint), bandwidth_metered (false: the server has never delivered per-bucket traffic, bandwidth is unmetered) and needs_customer_address.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -13774,7 +13776,7 @@
       "method": "GET",
       "path": "/api/object-storage/bucket/{user_s3BucketId}",
       "surface": "user",
-      "contract_notes": "The bucket object includes delete_state (null, deleting, failed) and delete_error (typed kind) so an asynchronous delete that failed is visible; a deleted bucket answers 404. SEC-VIEWSECRETS: access_key and secret_key are present only for a caller who may change the bucket (the owner, a member with s3_buckets.manage for the bucket's project, a token without scopes or with s3_buckets:write); any other caller gets the bucket with both keys absent and credentials_hidden: true. Absent, never a placeholder: the OpenTofu provider keeps the value it already holds in state, the MCP tool returns no keys.",
+      "contract_notes": "The bucket object includes delete_state (null, deleting, failed) and delete_error (typed kind) so an asynchronous delete that failed is visible; a deleted bucket answers 404. SEC-VIEWSECRETS: access_key and secret_key are present only for a caller who may change the bucket (the owner, a member with s3_buckets.manage for the bucket's project, a token without scopes or with s3_buckets:write); any other caller gets the bucket with both keys absent and credentials_hidden: true. Absent, never a placeholder: the OpenTofu provider keeps the value it already holds in state, the MCP tool returns no keys. s3_server.endpoint, host, port and ssl (and the top-level endpoint) describe the customer address of the storage server. s3_server.bandwidth_metered false means bandwidth is unmetered: the bandwidth fields are not measured or enforced.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_s3_bucket"
@@ -13878,7 +13880,7 @@
       "method": "GET",
       "path": "/api/object-storage/buckets",
       "surface": "user",
-      "contract_notes": "Subuser authorization is per-project aware: a per-project permission override set by the account owner REPLACES the team role for resources tagged with that project, resolved from the route resource and from body/query ids (project_id, instance_id, vpc_id, subnet and SSH key ids). A denied project answers 403 {success:false, reason:project_permission_denied}; list, count, search, dashboard and metrics responses omit rows of denied projects (filtered before pagination); account owners and untagged resources are unchanged. No request or response field changed, so the OpenTofu provider and MCP server need no change beyond seeing these 403s and fewer rows.",
+      "contract_notes": "Subuser authorization is per-project aware: a per-project permission override set by the account owner REPLACES the team role for resources tagged with that project, resolved from the route resource and from body/query ids (project_id, instance_id, vpc_id, subnet and SSH key ids). A denied project answers 403 {success:false, reason:project_permission_denied}; list, count, search, dashboard and metrics responses omit rows of denied projects (filtered before pagination); account owners and untagged resources are unchanged. No request or response field changed, so the OpenTofu provider and MCP server need no change beyond seeing these 403s and fewer rows. s3_server.endpoint, host, port and ssl (and the top-level endpoint) describe the customer address of the storage server. s3_server.bandwidth_metered false means bandwidth is unmetered: the bandwidth fields are not measured or enforced.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_s3_bucket"

@@ -283,6 +283,8 @@ resource "iaas_s3_bucket" "test" {
 					resource.TestCheckResourceAttr("iaas_s3_bucket.test", "access_key", "ak_bucketown"),
 					resource.TestCheckResourceAttr("iaas_s3_bucket.test", "secret_key", "sk_bucketown_secret"),
 					resource.TestCheckResourceAttr("iaas_s3_bucket.test", "endpoint", "https://s3.example.com"),
+					// This mock is an older panel without s3_server.bandwidth_metered: null, and no diff.
+					resource.TestCheckNoResourceAttr("iaas_s3_bucket.test", "bandwidth_metered"),
 					resource.TestCheckResourceAttr("iaas_s3_bucket.test", "attached_keys.#", "1"),
 					resource.TestCheckTypeSetElemNestedAttrs("iaas_s3_bucket.test", "attached_keys.*", map[string]string{
 						"access_key_id": "key-a",

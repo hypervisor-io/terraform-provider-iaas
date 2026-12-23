@@ -93,6 +93,8 @@ type s3BucketModel struct {
 	Quota     types.Int64  `tfsdk:"quota"`
 	Bandwidth types.Int64  `tfsdk:"bandwidth"`
 
+	BandwidthMetered types.Bool `tfsdk:"bandwidth_metered"`
+
 	Timeouts timeouts.Value `tfsdk:"timeouts"`
 }
 
@@ -217,8 +219,9 @@ func (r *s3BucketResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 				},
 			},
 			"endpoint": schema.StringAttribute{
-				Computed:    true,
-				Description: "S3 endpoint URL of the bucket's server. Server-derived; stable after create.",
+				Computed: true,
+				Description: "S3 endpoint URL your S3 tools use for this bucket (the customer address of the storage server). " +
+					"Server-derived; an administrator can change the address, and the next refresh picks it up.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
@@ -238,11 +241,19 @@ func (r *s3BucketResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 				},
 			},
 			"bandwidth": schema.Int64Attribute{
-				Computed:    true,
-				Description: "Monthly bandwidth allowance in bytes, derived from the plan. Stable after create.",
+				Computed: true,
+				Description: "Monthly bandwidth allowance in bytes, derived from the plan. Stable after create. " +
+					"Not measured or enforced when bandwidth_metered is false.",
 				PlanModifiers: []planmodifier.Int64{
 					int64planmodifier.UseStateForUnknown(),
 				},
+			},
+			"bandwidth_metered": schema.BoolAttribute{
+				Computed: true,
+				Description: "Whether the bucket's storage server measures traffic. false means bandwidth is " +
+					"unmetered: the bandwidth allowance is not measured or enforced. Null when the panel does " +
+					"not report it (an older panel).",
+				// Server-MUTABLE (turns true once the server delivers traffic data): no UseStateForUnknown.
 			},
 		},
 	}
@@ -577,11 +588,23 @@ func s3BucketStateFromAPI(env map[string]any, keys []map[string]any, prior s3Buc
 		Quota:     int64FromAPI(bucket, "quota", prior.Quota),
 		Bandwidth: int64FromAPI(bucket, "bandwidth", prior.Bandwidth),
 		Timeouts:  prior.Timeouts,
+
+		BandwidthMetered: s3BandwidthMetered(bucket),
 	}
 
 	keySet, diags := s3BucketKeySetFromAPI(keys, prior.AttachedKeys)
 	m.AttachedKeys = keySet
 	return m, diags
+}
+
+// s3BandwidthMetered reads bucket.s3_server.bandwidth_metered. A panel that does not send it yields null, never a
+// guess, so the known-after-apply value is stable on older panels.
+func s3BandwidthMetered(bucket map[string]any) types.Bool {
+	server, _ := bucket["s3_server"].(map[string]any)
+	if v, ok := server["bandwidth_metered"].(bool); ok {
+		return types.BoolValue(v)
+	}
+	return types.BoolNull()
 }
 
 // s3BucketKeySetFromAPI converts the attached-key listing into a types.Set of

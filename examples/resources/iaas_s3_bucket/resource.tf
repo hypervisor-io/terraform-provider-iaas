@@ -29,6 +29,12 @@ output "bucket_endpoint" {
   value = iaas_s3_bucket.assets.endpoint
 }
 
+# false when the storage server measures no traffic (bandwidth is unmetered);
+# null on panels that do not report it.
+output "bucket_bandwidth_metered" {
+  value = iaas_s3_bucket.assets.bandwidth_metered
+}
+
 output "bucket_access_key" {
   value = iaas_s3_bucket.assets.access_key
 }
