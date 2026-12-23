@@ -260,6 +260,13 @@ func (c *Client) DeleteDBBackupPolicy(ctx context.Context, id string) error {
 // {managed_database_id:"..."}. One database per call. The service dispatches a
 // slave job to configure the backup agent after updating the DB record.
 func (c *Client) AttachDatabaseToBackupPolicy(ctx context.Context, policyID, databaseID string) error {
+	return c.AttachDatabaseToBackupPolicyWithOptions(ctx, policyID, databaseID, false)
+}
+
+// AttachDatabaseToBackupPolicyWithOptions attaches a database to a backup policy.
+// confirm_restart is sent only when confirmRestart is true so the server never
+// restarts silently for point-in-time recovery.
+func (c *Client) AttachDatabaseToBackupPolicyWithOptions(ctx context.Context, policyID, databaseID string, confirmRestart bool) error {
 	if policyID == "" {
 		return fmt.Errorf("AttachDatabaseToBackupPolicy: empty policyID")
 	}
@@ -268,13 +275,23 @@ func (c *Client) AttachDatabaseToBackupPolicy(ctx context.Context, policyID, dat
 	}
 	path := "/networking/db-backup-policy/" + url.PathEscape(policyID) + "/attach"
 	body := map[string]any{"managed_database_id": databaseID}
-	return c.doVoid(ctx, "POST", path, body)
+	if confirmRestart {
+		body["confirm_restart"] = true
+	}
+	return c.doVoidOnce(ctx, "POST", path, body)
 }
 
 // DetachDatabaseFromBackupPolicy detaches a single managed database from a
 // backup policy. The route is POST /networking/db-backup-policy/{id}/detach
 // with body {managed_database_id:"..."}. One database per call.
 func (c *Client) DetachDatabaseFromBackupPolicy(ctx context.Context, policyID, databaseID string) error {
+	return c.DetachDatabaseFromBackupPolicyWithOptions(ctx, policyID, databaseID, false)
+}
+
+// DetachDatabaseFromBackupPolicyWithOptions detaches a database from a backup policy.
+// confirm_restart is sent only when confirmRestart is true so the server never
+// restarts silently when turning off point-in-time recovery.
+func (c *Client) DetachDatabaseFromBackupPolicyWithOptions(ctx context.Context, policyID, databaseID string, confirmRestart bool) error {
 	if policyID == "" {
 		return fmt.Errorf("DetachDatabaseFromBackupPolicy: empty policyID")
 	}
@@ -283,5 +300,8 @@ func (c *Client) DetachDatabaseFromBackupPolicy(ctx context.Context, policyID, d
 	}
 	path := "/networking/db-backup-policy/" + url.PathEscape(policyID) + "/detach"
 	body := map[string]any{"managed_database_id": databaseID}
-	return c.doVoid(ctx, "POST", path, body)
+	if confirmRestart {
+		body["confirm_restart"] = true
+	}
+	return c.doVoidOnce(ctx, "POST", path, body)
 }

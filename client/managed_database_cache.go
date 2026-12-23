@@ -49,6 +49,10 @@ const (
 	ReasonReplicaNeedsPersistence     = "replica_needs_persistence"
 	ReasonReplicaTLSNotSupported      = "replica_tls_not_supported"
 	ReasonNodeUpgradeRequired         = "node_upgrade_required"
+	ReasonRestartConfirmationRequired = "restart_confirmation_required"
+	ReasonUpgradeInProgress           = "upgrade_in_progress"
+	ReasonPolicyInUse                 = "policy_in_use"
+	ReasonParameterGroupInUse         = "parameter_group_in_use"
 )
 
 // IsCacheEngine reports whether engine is one of the cache engines.
@@ -170,7 +174,7 @@ func (c *Client) ResizeManagedDatabaseAndWait(ctx context.Context, id, planID st
 		var top map[string]any
 		var err error
 		for {
-			top, err = c.doItem(ctx, "PATCH", "/database/"+url.PathEscape(id)+"/resize", map[string]any{"db_plan_id": planID}, "")
+			top, err = c.doItemOnce(ctx, "PATCH", "/database/"+url.PathEscape(id)+"/resize", map[string]any{"db_plan_id": planID}, "")
 			if err == nil {
 				break
 			}

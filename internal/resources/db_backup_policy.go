@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -106,6 +107,7 @@ type dbBackupPolicyModel struct {
 	EncryptionEnabled        types.Bool   `tfsdk:"encryption_enabled"`
 	Status                   types.String `tfsdk:"status"`
 	DatabaseIDs              types.Set    `tfsdk:"database_ids"`
+	ConfirmRestart           types.Bool   `tfsdk:"confirm_restart"`
 }
 
 // Metadata sets the resource type name → "<provider>_db_backup_policy".
@@ -238,7 +240,17 @@ func (r *dbBackupPolicyResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Description: "UUIDs of the managed databases attached to this backup policy, as " +
 					"an order-independent set. Adding an id attaches that database to the policy " +
 					"(dispatches a slave job to configure the backup agent); removing it detaches. " +
-					"Each database may be attached to at most one backup policy.",
+					"Each database may be attached to at most one backup policy. When attaching or " +
+					"detaching turns point-in-time recovery on or off, confirm_restart must be true " +
+					"or the API refuses with HTTP 409 restart_confirmation_required.",
+			},
+			"confirm_restart": schema.BoolAttribute{
+				Optional: true,
+				Description: "Set to true to confirm the one-time database server restart when attaching " +
+					"or detaching a database turns point-in-time recovery on or off (restarting cuts " +
+					"active connections). Defaults to false and is never sent silently: without true, " +
+					"the API refuses with HTTP 409 restart_confirmation_required and nothing changes. " +
+					"Not returned by the API.",
 			},
 		},
 	}
@@ -306,6 +318,7 @@ func (r *dbBackupPolicyResource) Create(ctx context.Context, req resource.Create
 			EncryptionEnabled:        plan.EncryptionEnabled,
 			Status:                   types.StringValue("active"),
 			DatabaseIDs:              types.SetNull(types.StringType),
+			ConfirmRestart:           plan.ConfirmRestart,
 		})
 	}
 
@@ -315,9 +328,10 @@ func (r *dbBackupPolicyResource) Create(ctx context.Context, req resource.Create
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	confirmRestart := plan.ConfirmRestart.ValueBool()
 	for _, dbID := range attachIDs {
-		if err := r.client.AttachDatabaseToBackupPolicy(ctx, id, dbID); err != nil {
-			resp.Diagnostics.Append(diagFromErr("Error attaching database to backup policy", err))
+		if err := r.client.AttachDatabaseToBackupPolicyWithOptions(ctx, id, dbID, confirmRestart); err != nil {
+			resp.Diagnostics.Append(diagForBackupPolicyErr("Error attaching database to backup policy", err))
 			persistMinimal()
 			return
 		}
@@ -387,16 +401,17 @@ func (r *dbBackupPolicyResource) Update(ctx context.Context, req resource.Update
 	}
 
 	toAttach, toDetach := ibpDiffIDs(plannedIDs, stateIDs)
+	confirmRestart := plan.ConfirmRestart.ValueBool()
 
 	for _, dbID := range toAttach {
-		if err := r.client.AttachDatabaseToBackupPolicy(ctx, id, dbID); err != nil {
-			resp.Diagnostics.Append(diagFromErr("Error attaching database to backup policy", err))
+		if err := r.client.AttachDatabaseToBackupPolicyWithOptions(ctx, id, dbID, confirmRestart); err != nil {
+			resp.Diagnostics.Append(diagForBackupPolicyErr("Error attaching database to backup policy", err))
 			return
 		}
 	}
 	for _, dbID := range toDetach {
-		if err := r.client.DetachDatabaseFromBackupPolicy(ctx, id, dbID); err != nil {
-			resp.Diagnostics.Append(diagFromErr("Error detaching database from backup policy", err))
+		if err := r.client.DetachDatabaseFromBackupPolicyWithOptions(ctx, id, dbID, confirmRestart); err != nil {
+			resp.Diagnostics.Append(diagForBackupPolicyErr("Error detaching database from backup policy", err))
 			return
 		}
 	}
@@ -424,9 +439,29 @@ func (r *dbBackupPolicyResource) Delete(ctx context.Context, req resource.Delete
 	}
 
 	if err := r.client.DeleteDBBackupPolicy(ctx, state.ID.ValueString()); err != nil {
-		resp.Diagnostics.Append(diagFromErr("Error deleting database backup policy", err))
+		resp.Diagnostics.Append(diagForBackupPolicyErr("Error deleting database backup policy", err))
 		return
 	}
+}
+
+// diagForBackupPolicyErr translates typed backup-policy refusals into actionable diagnostics.
+func diagForBackupPolicyErr(summary string, err error) diag.Diagnostic {
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.Reason {
+		case client.ReasonRestartConfirmationRequired:
+			return diag.NewErrorDiagnostic(
+				"Database restart confirmation required",
+				fmt.Sprintf("Turning point-in-time recovery on or off restarts the database server once and cuts active connections. Set confirm_restart = true on iaas_db_backup_policy to accept the restart. Server message: %s", apiErr.Message),
+			)
+		case client.ReasonPolicyInUse:
+			return diag.NewErrorDiagnostic(
+				"Backup policy is still in use",
+				fmt.Sprintf("One or more attached databases still have point-in-time recovery set up on this policy. Detach them first (with confirm_restart = true if required). Server message: %s", apiErr.Message),
+			)
+		}
+	}
+	return diagFromErr(summary, err)
 }
 
 // ImportState lets `terraform import iaas_db_backup_policy.x <uuid>`.
@@ -551,8 +586,9 @@ func dbpStateFromAPI(obj map[string]any, prior dbBackupPolicyModel) (dbBackupPol
 
 		// Credentials are $hidden by the model - preserve prior values so Terraform
 		// does not see spurious drift and does not blank them on the next apply.
-		S3AccessKey: prior.S3AccessKey,
-		S3SecretKey: prior.S3SecretKey,
+		S3AccessKey:    prior.S3AccessKey,
+		S3SecretKey:    prior.S3SecretKey,
+		ConfirmRestart: prior.ConfirmRestart,
 	}
 
 	// Optional path prefix: map empty/absent to null so removing the prefix in

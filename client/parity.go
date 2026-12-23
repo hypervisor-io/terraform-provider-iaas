@@ -103,19 +103,38 @@ func (c *Client) PromoteManagedDatabase(ctx context.Context, id string) error {
 }
 
 func (c *Client) RestoreManagedDatabase(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoid(ctx, "POST", db(id)+"/restore", body)
+	return c.doVoidOnce(ctx, "POST", db(id)+"/restore", body)
 }
 
 func (c *Client) RestoreManagedDatabasePitr(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoid(ctx, "POST", db(id)+"/restore-pitr", body)
+	return c.doVoidOnce(ctx, "POST", db(id)+"/restore-pitr", body)
 }
 
 func (c *Client) RetryManagedDatabasePitr(ctx context.Context, id string) error {
-	return c.doVoid(ctx, "POST", db(id)+"/retry-pitr", nil)
+	return c.RetryManagedDatabasePitrWithOptions(ctx, id, false)
+}
+
+// RetryManagedDatabasePitrWithOptions retries PITR configuration on a managed
+// database in a single attempt. confirm_restart is sent when true; omitting it
+// causes the API to return 409 restart_confirmation_required.
+func (c *Client) RetryManagedDatabasePitrWithOptions(ctx context.Context, id string, confirmRestart bool) error {
+	var body any
+	if confirmRestart {
+		body = map[string]any{"confirm_restart": true}
+	}
+	return c.doVoidOnce(ctx, "POST", db(id)+"/retry-pitr", body)
 }
 
 func (c *Client) ApplyDatabaseParameterGroup(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoid(ctx, "PATCH", db(id)+"/parameter-group", body)
+	_, err := c.ApplyDatabaseParameterGroupWithResult(ctx, id, body)
+	return err
+}
+
+// ApplyDatabaseParameterGroupWithResult applies a parameter group in a single
+// attempt (never replays on 5xx/lost reply because restart="now" restarts the
+// engine) and returns the response envelope (including restart_pending).
+func (c *Client) ApplyDatabaseParameterGroupWithResult(ctx context.Context, id string, body map[string]any) (map[string]any, error) {
+	return c.doItemOnce(ctx, "PATCH", db(id)+"/parameter-group", body, "")
 }
 
 // ── backup policy actions ────────────────────────────────────────────────────
@@ -326,7 +345,7 @@ func (c *Client) ListInstanceBackups(ctx context.Context, id string) ([]map[stri
 }
 
 func (c *Client) CreateInstanceBackup(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoid(ctx, "POST", inst(id)+"/backups", body)
+	return c.doVoidOnce(ctx, "POST", inst(id)+"/backups", body)
 }
 
 // MaxBulkBackupIDs is the largest number of backup ids the Master accepts in one

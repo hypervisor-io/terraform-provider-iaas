@@ -106,7 +106,7 @@ import (
 // status="deploying"; the caller must poll GetManagedDatabase until
 // status="active". The "managed_database" envelope is unwrapped.
 func (c *Client) CreateManagedDatabase(ctx context.Context, body map[string]any) (map[string]any, error) {
-	return c.doItem(ctx, "POST", "/databases", body, "managed_database")
+	return c.doItemOnce(ctx, "POST", "/databases", body, "managed_database")
 }
 
 // GetManagedDatabase fetches a single managed database by UUID. The SHOW route is
@@ -184,7 +184,7 @@ func (c *Client) ResizeManagedDatabase(ctx context.Context, id string, body map[
 	if id == "" {
 		return nil, fmt.Errorf("ResizeManagedDatabase: empty id")
 	}
-	return c.doItem(ctx, "PATCH", "/database/"+url.PathEscape(id)+"/resize", body, "managed_database")
+	return c.doItemOnce(ctx, "PATCH", "/database/"+url.PathEscape(id)+"/resize", body, "managed_database")
 }
 
 // RestartManagedDatabase restarts the database engine via POST
@@ -230,12 +230,25 @@ func (c *Client) ResetManagedDatabasePassword(ctx context.Context, id string) (m
 // not-higher version, missing instance, backup failure, hypervisor rejects the
 // command) surfaces immediately as success:false (doVoid/C3).
 func (c *Client) UpgradeManagedDatabase(ctx context.Context, id, targetVersion string) error {
+	_, err := c.UpgradeManagedDatabaseWithTask(ctx, id, targetVersion)
+	return err
+}
+
+// UpgradeManagedDatabaseWithTask starts an asynchronous engine version upgrade
+// via POST /database/{id}/upgrade in a single attempt (no replay on 5xx/lost
+// reply) and returns the task_id when the API provides one.
+func (c *Client) UpgradeManagedDatabaseWithTask(ctx context.Context, id, targetVersion string) (string, error) {
 	if id == "" {
-		return fmt.Errorf("UpgradeManagedDatabase: empty id")
+		return "", fmt.Errorf("UpgradeManagedDatabase: empty id")
 	}
-	return c.doVoid(ctx, "POST", "/database/"+url.PathEscape(id)+"/upgrade", map[string]any{
+	top, err := c.doItemOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/upgrade", map[string]any{
 		"target_version": targetVersion,
-	})
+	}, "")
+	if err != nil {
+		return "", err
+	}
+	taskID, _ := top["task_id"].(string)
+	return taskID, nil
 }
 
 // RetryManagedDatabase retries a failed deployment via POST /database/{id}/retry.
@@ -314,5 +327,5 @@ func (c *Client) CreateDatabaseReplica(ctx context.Context, primaryID string, bo
 	if primaryID == "" {
 		return nil, fmt.Errorf("CreateDatabaseReplica: empty primary id")
 	}
-	return c.doItem(ctx, "POST", "/database/"+url.PathEscape(primaryID)+"/replica", body, "replica")
+	return c.doItemOnce(ctx, "POST", "/database/"+url.PathEscape(primaryID)+"/replica", body, "replica")
 }

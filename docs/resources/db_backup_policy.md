@@ -78,7 +78,8 @@ variable "db_backup_s3_secret_key" {
 
 ### Optional
 
-- `database_ids` (Set of String) UUIDs of the managed databases attached to this backup policy, as an order-independent set. Adding an id attaches that database to the policy (dispatches a slave job to configure the backup agent); removing it detaches. Each database may be attached to at most one backup policy.
+- `confirm_restart` (Boolean) Set to true to confirm the one-time database server restart when attaching or detaching a database turns point-in-time recovery on or off (restarting cuts active connections). Defaults to false and is never sent silently: without true, the API refuses with HTTP 409 restart_confirmation_required and nothing changes. Not returned by the API.
+- `database_ids` (Set of String) UUIDs of the managed databases attached to this backup policy, as an order-independent set. Adding an id attaches that database to the policy (dispatches a slave job to configure the backup agent); removing it detaches. Each database may be attached to at most one backup policy. When attaching or detaching turns point-in-time recovery on or off, confirm_restart must be true or the API refuses with HTTP 409 restart_confirmation_required.
 - `encryption_enabled` (Boolean) Whether backup files are encrypted at rest using a server-generated AES-256 key. The encryption key itself is not exposed via the API. Default false.
 - `full_backup_day` (Number) Day of the week (0=Sunday … 6=Saturday) for weekly full backups. Required when full_backup_frequency is "weekly"; ignored for "daily".
 - `pitr_enabled` (Boolean) Whether point-in-time recovery (PITR) is enabled. When true, WAL/binlog archives are streamed to S3. Default false.
