@@ -2,6 +2,8 @@ package resources
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -19,6 +21,77 @@ import (
 
 // Cache engine (Valkey/Redis) parts of iaas_managed_database, and the resize
 // wait shared with iaas_db_replica.
+
+const (
+	persistenceModeConfiguredKey = "persistence_mode_configured"
+	persistenceModeUnsetKey      = "persistence_mode_unset"
+	persistenceModeImportedKey   = "persistence_mode_imported"
+)
+
+type persistenceModeOrigin struct {
+	configured string
+	unset      bool
+	imported   bool
+}
+
+type privateKeyGetter interface {
+	GetKey(context.Context, string) ([]byte, diag.Diagnostics)
+}
+
+type privateKeySetter interface {
+	SetKey(context.Context, string, []byte) diag.Diagnostics
+}
+
+func loadPersistenceModeOrigin(ctx context.Context, private privateKeyGetter) (persistenceModeOrigin, diag.Diagnostics) {
+	var o persistenceModeOrigin
+	var diags diag.Diagnostics
+	if private == nil {
+		return o, diags
+	}
+	if v, d := private.GetKey(ctx, persistenceModeConfiguredKey); !d.HasError() && len(v) > 0 {
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			o.configured = s
+		} else {
+			o.configured = string(v)
+		}
+	} else {
+		diags.Append(d...)
+	}
+	if v, d := private.GetKey(ctx, persistenceModeUnsetKey); !d.HasError() && len(v) > 0 {
+		o.unset = true
+	} else {
+		diags.Append(d...)
+	}
+	if v, d := private.GetKey(ctx, persistenceModeImportedKey); !d.HasError() && len(v) > 0 {
+		o.imported = true
+	} else {
+		diags.Append(d...)
+	}
+	return o, diags
+}
+
+func savePersistenceModeOrigin(ctx context.Context, private privateKeySetter, o persistenceModeOrigin) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if private == nil {
+		return diags
+	}
+	if o.configured != "" {
+		encoded, err := json.Marshal(o.configured)
+		if err != nil {
+			diags.AddError("Error encoding private state", err.Error())
+		} else {
+			diags.Append(private.SetKey(ctx, persistenceModeConfiguredKey, encoded)...)
+		}
+	}
+	if o.unset {
+		diags.Append(private.SetKey(ctx, persistenceModeUnsetKey, []byte("1"))...)
+	}
+	if o.imported {
+		diags.Append(private.SetKey(ctx, persistenceModeImportedKey, []byte("1"))...)
+	}
+	return diags
+}
 
 // resizeDatabaseAndWait resizes and waits until the new plan is proven, so a
 // resize the panel takes back is an error and never reaches the state.
@@ -62,6 +135,23 @@ func unprovenPlanWarning(obj map[string]any) diag.Diagnostics {
 	return diags
 }
 
+func parameterStatusWarning(status types.String) diag.Diagnostics {
+	var diags diag.Diagnostics
+	switch status.ValueString() {
+	case "changes_waiting":
+		diags.AddWarning(
+			"Parameter group changes waiting",
+			"This database's parameter group has edits that are not applied yet (parameter_status is \"changes_waiting\"). Editing a parameter group changes no database automatically; apply it in the panel, via PATCH /database/{id}/parameter-group, or with MCP user.managed_database.apply_parameter_group (with restart consent if required).",
+		)
+	case "restart_pending":
+		diags.AddWarning(
+			"Managed database restart pending",
+			"Accepted parameter group changes are waiting for a database restart (parameter_status is \"restart_pending\"). To apply them now, change parameter_group_restart from \"later\" to \"now\" (when it was \"later\"), or use Restart in the panel.",
+		)
+	}
+	return diags
+}
+
 // cacheStringAttribute is a create-only choice of a cache: replaced only when the
 // configuration changes it, and filled by the server when left out.
 func cacheStringAttribute(description string, values ...string) schema.StringAttribute {
@@ -72,6 +162,21 @@ func cacheStringAttribute(description string, values ...string) schema.StringAtt
 		Validators:  []validator.String{stringvalidator.OneOf(values...)},
 		PlanModifiers: []planmodifier.String{
 			stringplanmodifier.RequiresReplaceIfConfigured(),
+			stringplanmodifier.UseStateForUnknown(),
+		},
+	}
+}
+
+// persistenceModeAttribute deliberately omits RequiresReplaceIfConfigured so
+// ModifyPlan can distinguish a user configuration change from a server-side
+// parameter-group change or an imported cache mismatch.
+func persistenceModeAttribute(description string, values ...string) schema.StringAttribute {
+	return schema.StringAttribute{
+		Optional:    true,
+		Computed:    true,
+		Description: description,
+		Validators:  []validator.String{stringvalidator.OneOf(values...)},
+		PlanModifiers: []planmodifier.String{
 			stringplanmodifier.UseStateForUnknown(),
 		},
 	}
@@ -89,12 +194,22 @@ func cacheStringFromAPI(obj map[string]any, key string, prior types.String) type
 	return prior
 }
 
-// ValidateConfig refuses the cache arguments on the other engines: the panel
-// ignores them there, which would leave the plan and the result different.
+// ValidateConfig refuses the cache arguments on non-cache engines and rejects
+// an empty parameter_group_id string (directing callers to omit or use null).
 func (r *managedDatabaseResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var cfg managedDatabaseModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
-	if resp.Diagnostics.HasError() || cfg.Engine.IsUnknown() || cfg.Engine.IsNull() || client.IsCacheEngine(cfg.Engine.ValueString()) {
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !cfg.ParameterGroupID.IsNull() && !cfg.ParameterGroupID.IsUnknown() && cfg.ParameterGroupID.ValueString() == "" {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("parameter_group_id"),
+			"Invalid parameter_group_id",
+			"parameter_group_id cannot be an empty string. Omit parameter_group_id (or set it to null) to return the database to platform settings.",
+		)
+	}
+	if cfg.Engine.IsUnknown() || cfg.Engine.IsNull() || client.IsCacheEngine(cfg.Engine.ValueString()) {
 		return
 	}
 	for name, value := range map[string]types.String{
@@ -109,11 +224,16 @@ func (r *managedDatabaseResource) ValidateConfig(ctx context.Context, req resour
 	}
 }
 
-// ModifyPlan refuses tls_mode "optional" on a public subnet while planning, so a
-// replacement never destroys a database whose successor cannot be created as
-// configured.
+// ModifyPlan handles:
+//  1. persistence_mode replacement only on an intentional user config change
+//     (never on a server/parameter-group change or an import mismatch),
+//  2. making parameter_group_id removal visible in the plan (only when the group
+//     was previously configured in this resource),
+//  3. warnings when an apply may restart the database or when parameter changes
+//     wait on the server, and
+//  4. refusing tls_mode "optional" on a public subnet before destroy/create.
 func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.Plan.Raw.IsNull() || r.client == nil {
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 	var cfg managedDatabaseModel
@@ -121,12 +241,86 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
 	if !req.State.Raw.IsNull() {
-		var state managedDatabaseModel
+		var state, plan managedDatabaseModel
 		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-		if resp.Diagnostics.HasError() || cfg.TLSMode.Equal(state.TLSMode) {
+		resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+		if resp.Diagnostics.HasError() {
 			return
 		}
+		origin, odiags := loadPersistenceModeOrigin(ctx, req.Private)
+		resp.Diagnostics.Append(odiags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		// 1. persistence_mode: replace only when the user changed it in config.
+		if !cfg.PersistenceMode.IsNull() && !cfg.PersistenceMode.IsUnknown() &&
+			!state.PersistenceMode.IsNull() && !state.PersistenceMode.IsUnknown() &&
+			!cfg.PersistenceMode.Equal(state.PersistenceMode) {
+			hasGroup := !state.ParameterGroupID.IsNull() && !state.ParameterGroupID.IsUnknown() && state.ParameterGroupID.ValueString() != ""
+			switch {
+			case origin.imported:
+				resp.Diagnostics.AddAttributeError(
+					path.Root("persistence_mode"),
+					"Imported cache persistence_mode differs from configuration",
+					fmt.Sprintf("This cache was imported and the server reports persistence_mode %q (see effective_persistence_mode), which differs from configured %q. Automatic replacement is refused to avoid destroying a cache whose server value may come from a parameter group. Omit persistence_mode or set it to %q to adopt the server value, or use -replace to recreate the cache intentionally.", state.PersistenceMode.ValueString(), cfg.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
+				)
+			case origin.unset && hasGroup:
+				resp.Diagnostics.AddAttributeError(
+					path.Root("persistence_mode"),
+					"Cache persistence_mode differs from server value",
+					fmt.Sprintf("persistence_mode was unset at create and this cache has a parameter group attached; the server reports %q (see effective_persistence_mode). Automatic replacement is refused to avoid destroying the cache. Omit persistence_mode or set it to %q, or use -replace to recreate intentionally.", state.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
+				)
+			default:
+				resp.RequiresReplace.Append(path.Root("persistence_mode"))
+			}
+		}
+
+		// 2. Removing a previously configured parameter_group_id returns the database
+		//    to platform settings (visible in plan). Databases that never had a group
+		//    in config are left alone.
+		if cfg.ParameterGroupID.IsNull() &&
+			!state.ParameterGroupID.IsNull() && !state.ParameterGroupID.IsUnknown() && state.ParameterGroupID.ValueString() != "" {
+			managed, mdiags := req.Private.GetKey(ctx, parameterGroupManagedKey)
+			resp.Diagnostics.Append(mdiags...)
+			if !resp.Diagnostics.HasError() && string(managed) == "1" {
+				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_group_id"), types.StringNull())...)
+				plan.ParameterGroupID = types.StringNull()
+			}
+		}
+
+		// 3. Warnings for restarts and pending server-side parameter states.
+		_, _, pgChanged, pgRemoving, pgRestartNow := parameterGroupPlanActions(plan, state)
+		if (pgChanged || pgRemoving || pgRestartNow) && cfg.ParameterGroupRestart.ValueString() == "now" {
+			detail := "parameter_group_restart is \"now\": this apply restarts the database server and cuts active connections if a restart is required."
+			if pgRestartNow {
+				detail = "parameter_group_restart changed from \"later\" to \"now\" while parameter_status is \"restart_pending\": this apply restarts the database server and cuts active connections."
+			}
+			resp.Diagnostics.AddWarning("Applying parameter group may restart the database", detail)
+		} else if pgRemoving && cfg.ParameterGroupRestart.IsNull() {
+			resp.Diagnostics.AddWarning(
+				"Returning database to platform settings",
+				"Removing parameter_group_id returns the database to platform settings. If that requires a restart, the API refuses with 409 restart_confirmation_required until you set parameter_group_restart = \"now\" or \"later\".",
+			)
+		}
+		if !pgChanged && !pgRemoving && !pgRestartNow {
+			resp.Diagnostics.Append(parameterStatusWarning(state.ParameterStatus)...)
+		}
+
+		if !cfg.ResetPassword.Equal(state.ResetPassword) &&
+			!cfg.ResetPassword.IsNull() && !cfg.ResetPassword.IsUnknown() && cfg.ResetPassword.ValueString() != "" {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("password"), types.StringUnknown())...)
+		}
+
+		if r.client == nil || cfg.TLSMode.Equal(state.TLSMode) {
+			return
+		}
+	}
+
+	if r.client == nil {
+		return
 	}
 	resp.Diagnostics.Append(r.checkPublicSubnetTLS(ctx, cfg.Engine, cfg.TLSMode, cfg.VPCID, cfg.VPCSubnetID)...)
 }

@@ -19,10 +19,18 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/hypervisor-io/terraform-provider-iaas/client"
 	"github.com/hypervisor-io/terraform-provider-iaas/waiter"
 )
+
+// defaultUpgradeTimeout is the default wait for an in-place engine version upgrade.
+// The panel allows up to 24 hours for the pre-upgrade backup and 22000 seconds
+// (~6.1 hours) for the node upgrade step; override with timeouts.update.
+const defaultUpgradeTimeout = 6 * time.Hour
+
+const parameterGroupManagedKey = "parameter_group_managed"
 
 // Interface assertions - iaas_managed_database is an ASYNC resource backed by a
 // REAL instance. It copies the established async-status-poll pattern from
@@ -77,9 +85,10 @@ type managedDatabaseResource struct {
 // managedDatabaseModel maps the Terraform state/plan for iaas_managed_database.
 //
 // Field groups:
-//   - REPLACE inputs (name, engine, engine_version, vpc_id, vpc_subnet_id,
-//     hypervisor_group_id): immutable; changing any forces a new resource.
-//   - RESIZE input (db_plan_id): mutable in place via the resize PATCH.
+//   - REPLACE inputs (name, engine, vpc_id, vpc_subnet_id,
+//     hypervisor_group_id/location_id): immutable; changing any forces a new resource.
+//   - IN-PLACE inputs (db_plan_id, engine_version, parameter_group_id):
+//     resized, upgraded, or applied in place.
 //   - ACTION trigger (reset_password): an optional token whose change invokes
 //     reset-password during Update and captures the new password.
 //   - server-managed computed (status, host, port, username, role, password).
@@ -104,13 +113,14 @@ type managedDatabaseModel struct {
 	// Action triggers (write-only): changing either re-runs the corresponding
 	// action. ResetPassword → reset-password; ResyncReplicas (T9) →
 	// resync-replicas.
-	CacheTopology   types.String `tfsdk:"cache_topology"`
-	PersistenceMode types.String `tfsdk:"persistence_mode"`
-	TLSMode         types.String `tfsdk:"tls_mode"`
-	RestartRequired types.Bool   `tfsdk:"restart_required"`
-	ParameterStatus types.String `tfsdk:"parameter_status"`
-	ResetPassword   types.String `tfsdk:"reset_password"`
-	ResyncReplicas  types.String `tfsdk:"resync_replicas"`
+	CacheTopology            types.String `tfsdk:"cache_topology"`
+	PersistenceMode          types.String `tfsdk:"persistence_mode"`
+	EffectivePersistenceMode types.String `tfsdk:"effective_persistence_mode"`
+	TLSMode                  types.String `tfsdk:"tls_mode"`
+	RestartRequired          types.Bool   `tfsdk:"restart_required"`
+	ParameterStatus          types.String `tfsdk:"parameter_status"`
+	ResetPassword            types.String `tfsdk:"reset_password"`
+	ResyncReplicas           types.String `tfsdk:"resync_replicas"`
 
 	// DeleteBackups is a delete-time option only: it is sent as delete_backups
 	// on DELETE /database/{id} and is never read back from the API.
@@ -187,13 +197,16 @@ func (r *managedDatabaseResource) Schema(ctx context.Context, _ resource.SchemaR
 				Description: "Engine version (e.g. \"8.4\" for MySQL, \"17\" for PostgreSQL). Must be a " +
 					"version offered for the engine. Changeable IN PLACE: raising it starts an " +
 					"asynchronous upgrade (POST /database/{id}/upgrade), which checks the server, " +
-					"takes a backup first, moves status to \"upgrading\", and updates engine_version " +
-					"only after completion. This resource waits (up to timeouts.update) until " +
-					"engine_version reaches the target version, or fails if status becomes \"error\", " +
-					"last_error reports a failure, or the timeout expires. Refused with 409 " +
-					"upgrade_in_progress while an upgrade is open, or 409 node_upgrade_required " +
-					"when the host needs an update first. Upgrade requests are sent once and never " +
-					"replayed automatically.",
+					"takes a backup first while status stays \"active\", moves status to \"upgrading\", " +
+					"and updates engine_version only after completion. This resource follows the returned " +
+					"task_id (GET /task/{id}) and engine_version for up to 6 hours by default (override " +
+					"with timeouts.update), falling back to status and engine_version when the task cannot " +
+					"be read. If parameter_group_id changes in the same apply, it is sent on the upgrade " +
+					"request (so version-pinned groups can move together) and then applied afterwards with " +
+					"your parameter_group_restart consent. On 409 upgrade_in_progress, it waits for the " +
+					"open upgrade and reports an error if a different version finishes. Refused with 409 " +
+					"node_upgrade_required when the host needs an update first. Upgrade requests are sent " +
+					"once and never replayed automatically.",
 			},
 			"db_plan_id": schema.StringAttribute{
 				Required: true,
@@ -255,24 +268,30 @@ func (r *managedDatabaseResource) Schema(ctx context.Context, _ resource.SchemaR
 				Description: "Optional UUID of one of your parameter groups (iaas_db_parameter_group) with the " +
 					"same engine and compatible version as the database. It is applied at create " +
 					"(POST /databases accepts parameter_group_id) and can be changed in place later " +
-					"(PATCH /database/{id}/parameter-group). The API answers 404 for an unknown or foreign " +
-					"group, 422 for an engine or version mismatch, 409 restart_confirmation_required when " +
-					"the change requires a restart and parameter_group_restart is unset, and 409 " +
-					"node_upgrade_required when the host needs an update first. Removing this argument " +
-					"from configuration leaves the applied group in place.",
+					"(PATCH /database/{id}/parameter-group), waiting until parameter_status leaves " +
+					"\"applying\". A failed apply returns an error and never marks the group as applied. " +
+					"Removing this argument from a database where it was previously configured returns the " +
+					"database to platform settings (visible in the plan, requiring the same restart consent); " +
+					"databases that never had a group in configuration are left alone. An empty string is " +
+					"rejected; omit the argument or set it to null instead. The API answers 404 for an " +
+					"unknown or foreign group, 422 for an engine or version mismatch, 409 " +
+					"restart_confirmation_required when the change requires a restart and " +
+					"parameter_group_restart is unset, and 409 node_upgrade_required when the host needs an " +
+					"update first.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"parameter_group_restart": schema.StringAttribute{
 				Optional: true,
-				Description: "Controls whether applying a parameter_group_id change may restart the database: " +
-					"\"now\" restarts the database immediately (cutting active connections), while \"later\" " +
-					"applies live settings now and saves restart-required settings until the next restart " +
-					"(parameter_status becomes \"restart_pending\"). Never defaulted: when omitted and the " +
-					"change needs a restart, the API refuses with HTTP 409 restart_confirmation_required " +
-					"and nothing changes. Changing this from \"later\" to \"now\" re-applies the configured " +
-					"parameter group with a restart.",
+				Description: "Controls whether applying a parameter_group_id change (or returning to platform " +
+					"settings) may restart the database: \"now\" restarts the database immediately (cutting " +
+					"active connections), while \"later\" applies live settings now and saves " +
+					"restart-required settings until the next restart (parameter_status becomes " +
+					"\"restart_pending\"). Never defaulted: when omitted and the change needs a restart, " +
+					"the API refuses with HTTP 409 restart_confirmation_required and nothing changes. " +
+					"Changing only this argument sends nothing, except when it moves from \"later\" to " +
+					"\"now\" while parameter_status is \"restart_pending\".",
 				Validators: []validator.String{
 					stringvalidator.OneOf("now", "later"),
 				},
@@ -281,11 +300,19 @@ func (r *managedDatabaseResource) Schema(ctx context.Context, _ resource.SchemaR
 				"Valkey and Redis only. Only \"standalone\" is accepted, which is the default. Set at create; "+
 					"changing it forces a new resource. Empty for the other engines.",
 				"standalone"),
-			"persistence_mode": cacheStringAttribute(
+			"persistence_mode": persistenceModeAttribute(
 				"Valkey and Redis only: \"rdb\" (default), \"rdb+aof\" or \"none\". A cache with \"none\" cannot "+
-					"have replicas. Set at create; changing it forces a new resource. A persistence_mode in an "+
-					"applied parameter group takes precedence, and this attribute then keeps its earlier value.",
+					"have replicas. Set at create; changing it in configuration forces a new resource, while a "+
+					"value changed on the server by a parameter group or the panel never forces a replacement "+
+					"(see effective_persistence_mode). If left unset, this attribute follows the server. On import, "+
+					"a mismatch against configuration reports an error instead of replacing the cache.",
 				"none", "rdb", "rdb+aof"),
+			"effective_persistence_mode": schema.StringAttribute{
+				Computed: true,
+				Description: "Effective persistence mode currently reported by the server for a Valkey or Redis " +
+					"cache (\"rdb\", \"rdb+aof\", or \"none\"). Unlike persistence_mode, this always reflects " +
+					"changes applied through a parameter group or the control panel. Null for other engines.",
+			},
 			"tls_mode": cacheStringAttribute(
 				"Valkey and Redis only: \"optional\" (default) or \"required\". A public subnet always requires "+
 					"TLS. A cache that requires TLS listens on port 6380 only and cannot have replicas. Set at "+
@@ -453,11 +480,20 @@ func (r *managedDatabaseResource) Configure(_ context.Context, req resource.Conf
 //  5. GetManagedDatabase hydrates the computed fields; the immutable inputs are
 //     echoed from the PLAN.
 func (r *managedDatabaseResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan managedDatabaseModel
+	var plan, cfg managedDatabaseModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	origin := persistenceModeOrigin{}
+	if !cfg.PersistenceMode.IsNull() && !cfg.PersistenceMode.IsUnknown() {
+		origin.configured = cfg.PersistenceMode.ValueString()
+	} else {
+		origin.unset = true
+	}
+	pgManaged := !cfg.ParameterGroupID.IsNull() && !cfg.ParameterGroupID.IsUnknown() && cfg.ParameterGroupID.ValueString() != ""
 
 	createTimeout, diags := plan.Timeouts.Create(ctx, defaultCreateTimeout)
 	resp.Diagnostics.Append(diags...)
@@ -508,6 +544,10 @@ func (r *managedDatabaseResource) Create(ctx context.Context, req resource.Creat
 	// Persist the id immediately so a failed provisioning/wait still tracks the
 	// resource for cleanup on the next destroy.
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
+	resp.Diagnostics.Append(savePersistenceModeOrigin(ctx, resp.Private, origin)...)
+	if pgManaged {
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
+	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -537,7 +577,7 @@ func (r *managedDatabaseResource) Create(ctx context.Context, req resource.Creat
 	// Optionally rotate the password on create so the password attribute is set.
 	password := types.StringValue("")
 	if !plan.ResetPassword.IsNull() && !plan.ResetPassword.IsUnknown() && plan.ResetPassword.ValueString() != "" {
-		pw, perr := r.rotatePassword(ctx, id)
+		pw, perr := r.rotatePassword(ctx, id, createTimeout)
 		if perr != nil {
 			resp.Diagnostics.Append(diagFromErr("Error setting managed database password", perr))
 			return
@@ -550,7 +590,7 @@ func (r *managedDatabaseResource) Create(ctx context.Context, req resource.Creat
 		resp.Diagnostics.Append(diagFromErr("Error reading managed database after provisioning", err))
 		return
 	}
-	state := managedDatabaseStateFromAPI(obj, plan)
+	state := managedDatabaseStateFromAPI(obj, plan, origin)
 	state.Password = password
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
@@ -562,6 +602,11 @@ func (r *managedDatabaseResource) Create(ctx context.Context, req resource.Creat
 func (r *managedDatabaseResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state managedDatabaseModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	origin, odiags := loadPersistenceModeOrigin(ctx, req.Private)
+	resp.Diagnostics.Append(odiags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -577,19 +622,35 @@ func (r *managedDatabaseResource) Read(ctx context.Context, req resource.ReadReq
 	}
 
 	resp.Diagnostics.Append(unprovenPlanWarning(obj)...)
-	resp.Diagnostics.Append(resp.State.Set(ctx, managedDatabaseStateFromAPI(obj, state))...)
+	newState := managedDatabaseStateFromAPI(obj, state, origin)
+	resp.Diagnostics.Append(parameterStatusWarning(newState.ParameterStatus)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
 
 // Update applies the in-place mutations: a resize (db_plan_id change) via the
-// resize PATCH, an engine version upgrade (T9) when engine_version changes, a
-// password rotation when reset_password changes, and a replica resync (T9) when
-// resync_replicas changes. Every other input is RequiresReplace, so the
-// framework recreates the resource for those.
+// resize PATCH, an engine version upgrade when engine_version changes, a
+// parameter group apply/detach when parameter_group_id changes or moves from
+// "later" to "now" while restart_pending, a password rotation when
+// reset_password changes, and a replica resync when resync_replicas changes.
 func (r *managedDatabaseResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state managedDatabaseModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	origin, odiags := loadPersistenceModeOrigin(ctx, req.Private)
+	resp.Diagnostics.Append(odiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if !plan.PersistenceMode.Equal(state.PersistenceMode) {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("persistence_mode"),
+			"persistence_mode cannot be changed in place",
+			"persistence_mode is a create-only setting. See effective_persistence_mode for the value currently running on the server.",
+		)
 		return
 	}
 
@@ -604,51 +665,72 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("db_plan_id"), plan.DBPlanID)...)
 	}
 
-	// ── Engine version upgrade (T9) ──────────────────────────────────────────
-	if !plan.EngineVersion.Equal(state.EngineVersion) {
-		updateTimeout, diags := plan.Timeouts.Update(ctx, defaultUpdateTimeout)
-		resp.Diagnostics.Append(diags...)
+	hasPlanPG, hasStatePG, pgChanged, pgRemoving, pgRestartNow := parameterGroupPlanActions(plan, state)
+	versionChanging := !plan.EngineVersion.Equal(state.EngineVersion)
+	applyTimeout, diags := plan.Timeouts.Update(ctx, defaultUpdateTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// If removing the parameter group AND upgrading in the same apply, detach
+	// first so UpgradeVersionRequest does not refuse on the old group's version.
+	pgDone := false
+	if versionChanging && pgRemoving {
+		pgBody := buildParameterGroupBody(plan, true)
+		if settled, ok := r.applyParameterGroupAndWait(ctx, id, pgBody, plan, origin, applyTimeout, resp); !ok {
+			if settled != nil {
+				resp.Diagnostics.Append(resp.State.Set(ctx, *settled)...)
+			}
+			return
+		}
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, nil)...)
+		pgDone = true
+	}
+
+	// Engine version upgrade (follows task_id and engine_version; 6h default).
+	if versionChanging {
+		upgradeTimeout, udiags := plan.Timeouts.Update(ctx, defaultUpgradeTimeout)
+		resp.Diagnostics.Append(udiags...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		if err := r.upgradeEngineVersion(ctx, id, plan.EngineVersion.ValueString(), updateTimeout); err != nil {
-			resp.Diagnostics.AddError("Error upgrading managed database version", err.Error())
+		upgradePGID := ""
+		if pgChanged && hasPlanPG {
+			upgradePGID = plan.ParameterGroupID.ValueString()
+		}
+		if err := r.upgradeEngineVersion(ctx, id, state.EngineVersion.ValueString(), plan.EngineVersion.ValueString(), upgradePGID, upgradeTimeout); err != nil {
+			resp.Diagnostics.Append(diagForUpgradeErr(err))
 			return
 		}
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("engine_version"), plan.EngineVersion)...)
 	}
 
-	// Apply a parameter group in place when parameter_group_id changed, or when
-	// parameter_group_restart changes to "now" to apply pending restart settings.
-	// Never sends restart silently.
-	pgChanged := !plan.ParameterGroupID.IsNull() && !plan.ParameterGroupID.IsUnknown() &&
-		plan.ParameterGroupID.ValueString() != "" && !plan.ParameterGroupID.Equal(state.ParameterGroupID)
-	pgRestartNow := !plan.ParameterGroupID.IsNull() && !plan.ParameterGroupID.IsUnknown() &&
-		plan.ParameterGroupID.ValueString() != "" &&
-		!plan.ParameterGroupRestart.Equal(state.ParameterGroupRestart) &&
-		plan.ParameterGroupRestart.ValueString() == "now"
-	if pgChanged || pgRestartNow {
-		pgBody := map[string]any{"parameter_group_id": plan.ParameterGroupID.ValueString()}
-		if !plan.ParameterGroupRestart.IsNull() && !plan.ParameterGroupRestart.IsUnknown() && plan.ParameterGroupRestart.ValueString() != "" {
-			pgBody["restart"] = plan.ParameterGroupRestart.ValueString()
-		}
-		pgRes, err := r.client.ApplyDatabaseParameterGroupWithResult(ctx, id, pgBody)
-		if err != nil {
-			resp.Diagnostics.Append(diagForParameterGroupErr(err))
+	// Apply or detach a parameter group when parameter_group_id changed, was
+	// removed after being managed in config, or parameter_group_restart moved
+	// from "later" to "now" while parameter_status is "restart_pending".
+	if !pgDone && (pgChanged || pgRemoving || pgRestartNow) {
+		pgBody := buildParameterGroupBody(plan, pgRemoving)
+		if settled, ok := r.applyParameterGroupAndWait(ctx, id, pgBody, plan, origin, applyTimeout, resp); !ok {
+			if settled != nil {
+				resp.Diagnostics.Append(resp.State.Set(ctx, *settled)...)
+			}
 			return
 		}
-		if pending, _ := pgRes["restart_pending"].(bool); pending {
-			resp.Diagnostics.AddWarning(
-				"Managed database restart pending",
-				"Settings that need no restart were applied. The remaining settings are saved and take effect after the database restarts (set parameter_group_restart = \"now\" or use Restart in the panel).",
-			)
+		if pgRemoving {
+			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, nil)...)
+		} else if hasPlanPG {
+			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
 		}
+	} else if hasPlanPG && !hasStatePG && !pgChanged {
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
 	}
 
-	// Rotate the password when the trigger token changed.
+	// Rotate the password when the trigger token changed (waits out task_running).
 	password := state.Password
 	if !plan.ResetPassword.Equal(state.ResetPassword) &&
 		!plan.ResetPassword.IsNull() && !plan.ResetPassword.IsUnknown() && plan.ResetPassword.ValueString() != "" {
-		pw, perr := r.rotatePassword(ctx, id)
+		pw, perr := r.rotatePassword(ctx, id, applyTimeout)
 		if perr != nil {
 			resp.Diagnostics.Append(diagFromErr("Error resetting managed database password", perr))
 			return
@@ -672,33 +754,73 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 		resp.Diagnostics.Append(diagFromErr("Error reading managed database after update", err))
 		return
 	}
-	newState := managedDatabaseStateFromAPI(obj, plan)
+	newState := managedDatabaseStateFromAPI(obj, plan, origin)
 	newState.Password = password
+	if pgRemoving && hasStatePG && obj["parameter_group_id"] == nil {
+		newState.ParameterGroupID = types.StringNull()
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
 
-// upgradeEngineVersion starts an asynchronous engine version upgrade (sent once,
-// never replayed) and waits up to timeout until engine_version matches
-// targetVersion with status "active". Fails immediately on status "error", on a
-// new last_error while engine_version is still not targetVersion, or with a
-// readable timeout message if the deadline passes.
-func (r *managedDatabaseResource) upgradeEngineVersion(ctx context.Context, id, targetVersion string, timeout time.Duration) error {
-	priorLastError := ""
-	if before, err := r.client.GetManagedDatabase(ctx, id); err == nil {
-		priorLastError, _ = before["last_error"].(string)
-	}
+func parameterGroupPlanActions(plan, state managedDatabaseModel) (hasPlanPG, hasStatePG, pgChanged, pgRemoving, pgRestartNow bool) {
+	hasPlanPG = !plan.ParameterGroupID.IsNull() && !plan.ParameterGroupID.IsUnknown() && plan.ParameterGroupID.ValueString() != ""
+	hasStatePG = !state.ParameterGroupID.IsNull() && !state.ParameterGroupID.IsUnknown() && state.ParameterGroupID.ValueString() != ""
+	pgChanged = hasPlanPG && !plan.ParameterGroupID.Equal(state.ParameterGroupID)
+	pgRemoving = hasStatePG && plan.ParameterGroupID.IsNull()
+	pgRestartNow = hasPlanPG &&
+		state.ParameterGroupRestart.ValueString() == "later" &&
+		plan.ParameterGroupRestart.ValueString() == "now" &&
+		state.ParameterStatus.ValueString() == "restart_pending"
+	return
+}
 
-	taskID, err := r.client.UpgradeManagedDatabaseWithTask(ctx, id, targetVersion)
+func buildParameterGroupBody(plan managedDatabaseModel, removing bool) map[string]any {
+	body := map[string]any{}
+	if removing {
+		body["parameter_group_id"] = nil
+	} else {
+		body["parameter_group_id"] = plan.ParameterGroupID.ValueString()
+	}
+	if !plan.ParameterGroupRestart.IsNull() && !plan.ParameterGroupRestart.IsUnknown() && plan.ParameterGroupRestart.ValueString() != "" {
+		body["restart"] = plan.ParameterGroupRestart.ValueString()
+	}
+	return body
+}
+
+// applyParameterGroupAndWait sends PATCH /database/{id}/parameter-group
+// (waiting out 409 task_running right after an upgrade or restart) and then
+// waits until parameter_status leaves "applying". A "failed" result returns an
+// error and gives back the settled server state so the failed group is never
+// saved as applied.
+func (r *managedDatabaseResource) applyParameterGroupAndWait(
+	ctx context.Context,
+	id string,
+	pgBody map[string]any,
+	plan managedDatabaseModel,
+	origin persistenceModeOrigin,
+	timeout time.Duration,
+	resp *resource.UpdateResponse,
+) (*managedDatabaseModel, bool) {
+	var pgRes map[string]any
+	err := waitWhileTaskRunning(ctx, timeout, func() error {
+		var callErr error
+		pgRes, callErr = r.client.ApplyDatabaseParameterGroupWithResult(ctx, id, pgBody)
+		return callErr
+	})
 	if err != nil {
-		var apiErr *client.APIError
-		if errors.As(err, &apiErr) && apiErr.Reason == client.ReasonUpgradeInProgress {
-			return fmt.Errorf("an upgrade is already in progress on managed database %s; wait until it finishes before starting another: %w", id, err)
-		}
-		return fmt.Errorf("starting version upgrade: %w", err)
+		resp.Diagnostics.Append(diagForParameterGroupErr(err))
+		return nil, false
+	}
+	if pending, _ := pgRes["restart_pending"].(bool); pending {
+		resp.Diagnostics.AddWarning(
+			"Managed database restart pending",
+			"Settings that need no restart were applied. The remaining settings are saved and take effect after the database restarts (change parameter_group_restart from \"later\" to \"now\", or use Restart in the panel).",
+		)
 	}
 
-	sawUpgrading := false
 	readErrors := 0
+	lastErrWasReadErr := false
+	var lastDB map[string]any
 	waitErr := waiter.WaitFor(ctx, waiter.Options{
 		Interval: pollInterval(),
 		Timeout:  timeout,
@@ -706,15 +828,195 @@ func (r *managedDatabaseResource) upgradeEngineVersion(ctx context.Context, id, 
 			db, err := r.client.GetManagedDatabase(ctx, id)
 			if err != nil {
 				if client.IsNotFound(err) {
+					lastErrWasReadErr = true
 					return "", false, err
 				}
 				readErrors++
 				if readErrors > 3 {
+					lastErrWasReadErr = true
 					return "", false, err
 				}
+				lastErrWasReadErr = false
 				return "reading", false, nil
 			}
 			readErrors = 0
+			lastErrWasReadErr = false
+			lastDB = db
+			ps, present := db["parameter_status"]
+			if !present || ps == nil {
+				return "settled", true, nil
+			}
+			status, _ := ps.(string)
+			switch status {
+			case "":
+				return "settled", true, nil
+			case "applying":
+				return status, false, nil
+			case "failed":
+				msg := "The host failed to apply the parameter group; the previous settings remain in place (parameter_status is \"failed\")."
+				if le, _ := db["last_error"].(string); le != "" {
+					msg += " Last error: " + le
+				}
+				return status, false, errors.New(msg)
+			default:
+				return status, true, nil
+			}
+		},
+	})
+	if waitErr != nil {
+		if errors.Is(waitErr, context.DeadlineExceeded) && !lastErrWasReadErr {
+			resp.Diagnostics.AddError(
+				"Timed out waiting for parameter group apply",
+				fmt.Sprintf("Stopped waiting after %s while parameter_status was still \"applying\" on managed database %s. The change may still finish on the server; check parameter_status before retrying.", timeout, id),
+			)
+			return nil, false
+		}
+		if lastDB != nil {
+			settled := managedDatabaseStateFromAPI(lastDB, plan, origin)
+			// Keep the server's actual parameter_group_id (including null) on failure.
+			settled.ParameterGroupID = parameterGroupIDFromAPI(lastDB, types.StringNull())
+			resp.Diagnostics.AddError("Error applying managed database parameter group", waitErr.Error())
+			return &settled, false
+		}
+		resp.Diagnostics.AddError("Error applying managed database parameter group", waitErr.Error())
+		return nil, false
+	}
+	return nil, true
+}
+
+// waitWhileTaskRunning retries fn only while the panel answers 409 task_running
+// (guaranteed unchanged) up to timeout. Any other error stops immediately.
+func waitWhileTaskRunning(ctx context.Context, timeout time.Duration, fn func() error) error {
+	deadline := time.Now().Add(timeout)
+	interval := pollInterval()
+	for {
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		var apiErr *client.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != 409 || apiErr.Reason != client.ReasonTaskRunning {
+			return err
+		}
+		if time.Now().Add(interval).After(deadline) {
+			return fmt.Errorf("another operation stayed running for %s; nothing was changed: %w", timeout, err)
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if interval < 15*time.Second {
+			next := time.Duration(float64(interval) * 1.5)
+			if next > 15*time.Second {
+				next = 15 * time.Second
+			}
+			interval = next
+		}
+	}
+}
+
+// upgradeEngineVersion starts an asynchronous engine version upgrade (sent once,
+// never replayed) and follows task_id via GET /task/{id} together with
+// engine_version from GET /database/{id}. When the task cannot be read (403/404
+// or absent) or on 409 upgrade_in_progress, it falls back to engine_version and
+// status (only treating [upgrade]-prefixed last_error lines as upgrade failures).
+func (r *managedDatabaseResource) upgradeEngineVersion(ctx context.Context, id, priorVersion, targetVersion, parameterGroupID string, timeout time.Duration) error {
+	priorLastError := ""
+	if before, err := r.client.GetManagedDatabase(ctx, id); err == nil {
+		priorLastError, _ = before["last_error"].(string)
+	}
+
+	attachedExisting := false
+	taskID := ""
+	res, err := r.client.UpgradeManagedDatabaseWithOptions(ctx, id, targetVersion, parameterGroupID)
+	if err != nil {
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) && apiErr.Reason == client.ReasonUpgradeInProgress {
+			if cur, gerr := r.client.GetManagedDatabase(ctx, id); gerr == nil {
+				if st, _ := cur["status"].(string); st == "error" {
+					msg := "An upgrade of this database did not finish. Contact support before changing it."
+					if le, _ := cur["last_error"].(string); le != "" {
+						msg += " Last error: " + le
+					}
+					return fmt.Errorf("%s: %w", msg, err)
+				}
+				if le, _ := cur["last_error"].(string); le != "" {
+					priorLastError = le
+				}
+			}
+			attachedExisting = true
+			tflog.Info(ctx, "managed database upgrade already in progress; waiting for completion", map[string]any{
+				"database_id":    id,
+				"target_version": targetVersion,
+			})
+		} else {
+			return err
+		}
+	} else {
+		taskID = res.TaskID
+		tflog.Info(ctx, "managed database upgrade queued", map[string]any{
+			"database_id":    id,
+			"target_version": targetVersion,
+			"task_id":        taskID,
+		})
+	}
+
+	taskUnreadable := taskID == ""
+	sawUpgrading := false
+	readErrors := 0
+	lastErrWasReadErr := false
+	lastProgressKey := ""
+	lastLogAt := time.Now()
+
+	waitErr := waiter.WaitFor(ctx, waiter.Options{
+		Interval: pollInterval(),
+		Timeout:  timeout,
+		Refresh: func() (string, bool, error) {
+			var task map[string]any
+			if !taskUnreadable {
+				var terr error
+				task, terr = r.client.GetTask(ctx, taskID)
+				if terr != nil {
+					var apiErr *client.APIError
+					if errors.As(terr, &apiErr) && (apiErr.Status == 403 || apiErr.Status == 404) {
+						taskUnreadable = true
+						tflog.Info(ctx, "upgrade task cannot be read; falling back to database status and version", map[string]any{
+							"database_id": id,
+							"task_id":     taskID,
+							"status":      apiErr.Status,
+						})
+					} else {
+						readErrors++
+						if readErrors > 3 {
+							lastErrWasReadErr = true
+							return "", false, terr
+						}
+						lastErrWasReadErr = false
+						return "reading_task", false, nil
+					}
+				}
+			}
+
+			db, derr := r.client.GetManagedDatabase(ctx, id)
+			if derr != nil {
+				if client.IsNotFound(derr) {
+					lastErrWasReadErr = true
+					return "", false, derr
+				}
+				readErrors++
+				if readErrors > 3 {
+					lastErrWasReadErr = true
+					return "", false, derr
+				}
+				lastErrWasReadErr = false
+				return "reading", false, nil
+			}
+			readErrors = 0
+			lastErrWasReadErr = false
+
 			status, _ := db["status"].(string)
 			ver, _ := db["engine_version"].(string)
 			lastErr, _ := db["last_error"].(string)
@@ -723,10 +1025,96 @@ func (r *managedDatabaseResource) upgradeEngineVersion(ctx context.Context, id, 
 			}
 			if status == "upgrading" {
 				sawUpgrading = true
+			}
+
+			taskStatus := ""
+			taskMsg := ""
+			taskProgress := any(nil)
+			if task != nil {
+				taskStatus = strings.ToLower(stringValue(task["status"]))
+				taskMsg = stringValue(task["message"])
+				taskProgress = task["progress"]
+			}
+
+			progressKey := fmt.Sprintf("%s|%s|%s|%v|%s", status, ver, taskStatus, taskProgress, taskMsg)
+			if progressKey != lastProgressKey || time.Since(lastLogAt) >= 5*time.Minute {
+				tflog.Info(ctx, "waiting for managed database upgrade", map[string]any{
+					"database_id":    id,
+					"target_version": targetVersion,
+					"engine_version": ver,
+					"status":         status,
+					"task_id":        taskID,
+					"task_status":    taskStatus,
+					"task_progress":  taskProgress,
+					"task_message":   taskMsg,
+				})
+				lastProgressKey = progressKey
+				lastLogAt = time.Now()
+			}
+
+			// Primary path: follow the task returned by POST /upgrade.
+			if task != nil {
+				switch taskStatus {
+				case "failed", "cancelled", "canceled":
+					msg := taskMsg
+					if msg == "" {
+						msg = fmt.Sprintf("task %s ended with status %q", taskID, taskStatus)
+					}
+					if lastErr != "" && lastErr != msg && (strings.HasPrefix(lastErr, "[upgrade]") || taskMsg == "") {
+						msg += " (" + lastErr + ")"
+					}
+					if status == "upgrading" {
+						msg += " (database status is still \"upgrading\"; check status before retrying)"
+					}
+					return taskStatus, false, fmt.Errorf("version upgrade failed (task %s): %s", taskID, msg)
+				case "done", "completed":
+					if ver == targetVersion && (status == "active" || status == "") {
+						return "active", true, nil
+					}
+					if status == "error" {
+						msg := taskMsg
+						if lastErr != "" && lastErr != msg && strings.HasPrefix(lastErr, "[upgrade]") {
+							msg = lastErr
+						}
+						if msg == "" {
+							msg = "status became \"error\""
+						}
+						return status, false, fmt.Errorf("version upgrade failed (task %s): %s", taskID, msg)
+					}
+					if status == "upgrading" {
+						// The node may mark its task done just before reporting completion.
+						return status, false, nil
+					}
+					if ver != "" && ver != targetVersion && (status == "active" || status == "") {
+						return status, false, fmt.Errorf("version upgrade ended at version %q instead of %q (task %s)", ver, targetVersion, taskID)
+					}
+				default:
+					if ver == targetVersion && (status == "active" || status == "") {
+						return "active", true, nil
+					}
+					if status == "error" {
+						msg := taskMsg
+						if lastErr != "" && strings.HasPrefix(lastErr, "[upgrade]") {
+							msg = lastErr
+						}
+						if msg == "" {
+							msg = "status became \"error\""
+						}
+						return status, false, fmt.Errorf("version upgrade failed (task %s): %s", taskID, msg)
+					}
+				}
+				if status == "" {
+					return "pending", false, nil
+				}
 				return status, false, nil
 			}
+
+			// Fallback path (no task_id, unreadable task 403/404, or attached to 409 upgrade_in_progress).
 			if ver == targetVersion && (status == "active" || status == "") {
 				return "active", true, nil
+			}
+			if attachedExisting && ver != "" && ver != priorVersion && ver != targetVersion && (status == "active" || status == "") {
+				return status, false, fmt.Errorf("an upgrade was already running (its target version is not exposed by the API) and finished at version %q instead of requested %q", ver, targetVersion)
 			}
 			if status == "error" {
 				if lastErr != "" {
@@ -734,8 +1122,14 @@ func (r *managedDatabaseResource) upgradeEngineVersion(ctx context.Context, id, 
 				}
 				return status, false, fmt.Errorf("version upgrade failed with status \"error\"")
 			}
-			if lastErr != "" && ver != targetVersion && (sawUpgrading || lastErr != priorLastError) {
+			if strings.HasPrefix(lastErr, "[upgrade]") && ver != targetVersion && (sawUpgrading || lastErr != priorLastError) {
 				return status, false, fmt.Errorf("version upgrade failed: %s", lastErr)
+			}
+			if attachedExisting && sawUpgrading && (status == "active" || status == "") && ver == priorVersion {
+				if lastErr != "" {
+					return status, false, fmt.Errorf("existing upgrade finished without reaching version %q (still at %q): %s", targetVersion, ver, lastErr)
+				}
+				return status, false, fmt.Errorf("existing upgrade finished without reaching version %q (still at %q)", targetVersion, ver)
 			}
 			if status == "" {
 				return "pending", false, nil
@@ -744,17 +1138,40 @@ func (r *managedDatabaseResource) upgradeEngineVersion(ctx context.Context, id, 
 		},
 	})
 	if waitErr != nil {
-		if errors.Is(waitErr, context.DeadlineExceeded) ||
-			strings.Contains(strings.ToLower(waitErr.Error()), "timed out") ||
-			strings.Contains(strings.ToLower(waitErr.Error()), "timeout") {
+		if errors.Is(waitErr, context.DeadlineExceeded) && !lastErrWasReadErr {
+			taskNote := ""
 			if taskID != "" {
-				return fmt.Errorf("timed out after %s waiting for managed database %s to upgrade to version %s (task %s); do not repeat the upgrade while it may still be running. Check status and last_error before retrying", timeout, id, targetVersion, taskID)
+				taskNote = fmt.Sprintf(" (task %s)", taskID)
 			}
-			return fmt.Errorf("timed out after %s waiting for managed database %s to upgrade to version %s; do not repeat the upgrade while it may still be running. Check status and last_error before retrying", timeout, id, targetVersion)
+			return fmt.Errorf("stopped waiting after %s for managed database %s to upgrade to version %s%s. The upgrade continues running in the background; do not start another upgrade while it runs. Run refresh or check the database/task in the panel, or re-run apply to keep waiting", timeout, id, targetVersion, taskNote)
 		}
 		return waitErr
 	}
 	return nil
+}
+
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func diagForUpgradeErr(err error) diag.Diagnostic {
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.Reason {
+		case "parameter_group_version_mismatch":
+			return diag.NewErrorDiagnostic(
+				"Parameter group incompatible with target version",
+				fmt.Sprintf("The attached parameter group belongs to another engine version. Set parameter_group_id to a group for the target version in the same apply, set that group to all versions, or remove parameter_group_id to return to platform settings. Server message: %s", apiErr.Message),
+			)
+		case client.ReasonNodeUpgradeRequired:
+			return diag.NewErrorDiagnostic(
+				"Host update required",
+				fmt.Sprintf("The host running this database needs an update before its engine can be upgraded. Ask your platform administrator to update the host. Server message: %s", apiErr.Message),
+			)
+		}
+	}
+	return diag.NewErrorDiagnostic("Error upgrading managed database version", err.Error())
 }
 
 // diagForParameterGroupErr translates typed parameter-group apply refusals into
@@ -832,13 +1249,19 @@ func (r *managedDatabaseResource) Delete(ctx context.Context, req resource.Delet
 // back, so they are added to the lifecycle test's ImportStateVerifyIgnore.
 func (r *managedDatabaseResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, persistenceModeImportedKey, []byte("1"))...)
 }
 
-// rotatePassword invokes the reset-password action and returns the new cleartext
-// password as a Sensitive types.String. The reset-password endpoint is the only
-// one that returns a password.
-func (r *managedDatabaseResource) rotatePassword(ctx context.Context, id string) (types.String, error) {
-	res, err := r.client.ResetManagedDatabasePassword(ctx, id)
+// rotatePassword invokes the reset-password action (waiting out 409 task_running)
+// and returns the new cleartext password as a Sensitive types.String. The
+// reset-password endpoint is the only one that returns a password.
+func (r *managedDatabaseResource) rotatePassword(ctx context.Context, id string, timeout time.Duration) (types.String, error) {
+	var res map[string]any
+	err := waitWhileTaskRunning(ctx, timeout, func() error {
+		var callErr error
+		res, callErr = r.client.ResetManagedDatabasePassword(ctx, id)
+		return callErr
+	})
 	if err != nil {
 		return types.StringNull(), err
 	}
@@ -855,28 +1278,36 @@ func (r *managedDatabaseResource) rotatePassword(ctx context.Context, id string)
 // public_ip{ip} object; username maps from admin_user. The write-only
 // reset_password trigger and the captured password are preserved verbatim from the
 // prior model (SHOW never returns them).
-func managedDatabaseStateFromAPI(obj map[string]any, prior managedDatabaseModel) managedDatabaseModel {
+func managedDatabaseStateFromAPI(obj map[string]any, prior managedDatabaseModel, origin persistenceModeOrigin) managedDatabaseModel {
 	port := int64FromAPI(obj, "port", prior.Port)
 	if p, ok := client.ManagedDatabaseConnectionPort(obj); ok {
 		port = types.Int64Value(int64(p))
 	}
-	// A parameter group may change the persistence mode on the server. The attribute
-	// is create-only here, so following it would plan a replacement of the database.
-	persistence := cacheStringFromAPI(obj, "persistence_mode", prior.PersistenceMode)
-	if group, _ := obj["parameter_group_id"].(string); group != "" &&
-		!prior.PersistenceMode.IsNull() && !prior.PersistenceMode.IsUnknown() {
+	effectivePersistence := cacheStringFromAPI(obj, "persistence_mode", types.StringNull())
+	var persistence types.String
+	switch {
+	case origin.configured != "":
+		persistence = types.StringValue(origin.configured)
+	case origin.unset || origin.imported:
+		persistence = cacheStringFromAPI(obj, "persistence_mode", prior.PersistenceMode)
+	case !prior.PersistenceMode.IsNull() && !prior.PersistenceMode.IsUnknown():
+		// Legacy state without Private metadata: keep prior value so a server or
+		// parameter-group change never forces replacement.
 		persistence = prior.PersistenceMode
+	default:
+		persistence = cacheStringFromAPI(obj, "persistence_mode", prior.PersistenceMode)
 	}
 	paramStatus := optionalStringFromAPI(obj, "parameter_status", prior.ParameterStatus)
 	if paramStatus.IsUnknown() {
 		paramStatus = types.StringNull()
 	}
 	return managedDatabaseModel{
-		CacheTopology:   cacheStringFromAPI(obj, "cache_topology", prior.CacheTopology),
-		PersistenceMode: persistence,
-		TLSMode:         cacheStringFromAPI(obj, "tls_mode", prior.TLSMode),
-		RestartRequired: types.BoolValue(client.ManagedDatabaseRestartRequired(obj)),
-		ParameterStatus: paramStatus,
+		CacheTopology:            cacheStringFromAPI(obj, "cache_topology", prior.CacheTopology),
+		PersistenceMode:          persistence,
+		EffectivePersistenceMode: effectivePersistence,
+		TLSMode:                  cacheStringFromAPI(obj, "tls_mode", prior.TLSMode),
+		RestartRequired:          types.BoolValue(client.ManagedDatabaseRestartRequired(obj)),
+		ParameterStatus:          paramStatus,
 
 		ID:            stringFromAPI(obj, "id", prior.ID),
 		Name:          stringOrPrior(obj, "name", prior.Name),
@@ -886,7 +1317,7 @@ func managedDatabaseStateFromAPI(obj map[string]any, prior managedDatabaseModel)
 		VPCID:         stringOrPrior(obj, "vpc_id", prior.VPCID),
 
 		// vpc_subnet_id IS returned by SHOW; preserve prior when absent.
-		VPCSubnetID:       optionalStringFromAPI(obj, "vpc_subnet_id", prior.VPCSubnetID),
+		VPCSubnetID:           optionalStringFromAPI(obj, "vpc_subnet_id", prior.VPCSubnetID),
 		HypervisorGroupID:     hypervisorGroupIDFromAPI(obj, prior.HypervisorGroupID),
 		LocationID:            locationIDOptionalFromAPI(obj, prior.LocationID),
 		ParameterGroupID:      parameterGroupIDFromAPI(obj, prior.ParameterGroupID),
@@ -918,17 +1349,24 @@ func managedDatabaseStateFromAPI(obj map[string]any, prior managedDatabaseModel)
 	}
 }
 
-// parameterGroupIDFromAPI reads parameter_group_id from SHOW. A null or absent value yields
-// a known null (never unknown) when there is no prior value, so a database without a group
-// does not leave the Optional+Computed attribute unknown after apply.
+// parameterGroupIDFromAPI reads parameter_group_id from SHOW. A present JSON
+// null clears the attribute to null (for example after a failed apply or an
+// out-of-band detach); only an absent key preserves a known prior value.
 func parameterGroupIDFromAPI(obj map[string]any, prior types.String) types.String {
-	if s, ok := obj["parameter_group_id"].(string); ok && s != "" {
-		return types.StringValue(s)
+	raw, present := obj["parameter_group_id"]
+	if !present {
+		if prior.IsUnknown() {
+			return types.StringNull()
+		}
+		return prior
 	}
-	if prior.IsUnknown() {
+	if raw == nil {
 		return types.StringNull()
 	}
-	return prior
+	if s, ok := raw.(string); ok && s != "" {
+		return types.StringValue(s)
+	}
+	return types.StringNull()
 }
 
 var restoredFromAttrTypes = map[string]attr.Type{

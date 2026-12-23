@@ -64,30 +64,203 @@ func TestNonIdempotentDatabaseCallsSentOnceOn5xx(t *testing.T) {
 		{"DetachDatabaseFromBackupPolicyWithOptions", func(c *Client) error {
 			return c.DetachDatabaseFromBackupPolicyWithOptions(context.Background(), "pol-1", "db-1", true)
 		}},
+		{"RestartManagedDatabase", func(c *Client) error {
+			return c.RestartManagedDatabase(context.Background(), "db-1")
+		}},
+		{"RestartManagedDatabaseWithMessage", func(c *Client) error {
+			_, err := c.RestartManagedDatabaseWithMessage(context.Background(), "db-1")
+			return err
+		}},
+		{"RetryManagedDatabase", func(c *Client) error {
+			return c.RetryManagedDatabase(context.Background(), "db-1")
+		}},
+		{"ResetManagedDatabasePassword", func(c *Client) error {
+			_, err := c.ResetManagedDatabasePassword(context.Background(), "db-1")
+			return err
+		}},
+		{"ResyncManagedDatabaseReplicas", func(c *Client) error {
+			return c.ResyncManagedDatabaseReplicas(context.Background(), "db-1")
+		}},
+		{"PromoteManagedDatabase", func(c *Client) error {
+			return c.PromoteManagedDatabase(context.Background(), "db-1")
+		}},
+		{"DeleteManagedDatabase", func(c *Client) error {
+			return c.DeleteManagedDatabase(context.Background(), "db-1")
+		}},
+		{"DeleteManagedDatabaseWithBackups", func(c *Client) error {
+			_, err := c.DeleteManagedDatabaseWithBackups(context.Background(), "db-1", true)
+			return err
+		}},
+		{"CreateDBBackupPolicy", func(c *Client) error {
+			_, err := c.CreateDBBackupPolicy(context.Background(), map[string]any{"name": "p"})
+			return err
+		}},
+		{"DeleteDBBackupPolicy", func(c *Client) error {
+			return c.DeleteDBBackupPolicy(context.Background(), "pol-1")
+		}},
+		{"CreateDBParameterGroup", func(c *Client) error {
+			_, err := c.CreateDBParameterGroup(context.Background(), map[string]any{"name": "g"})
+			return err
+		}},
+		{"DeleteDBParameterGroup", func(c *Client) error {
+			return c.DeleteDBParameterGroup(context.Background(), "pg-1")
+		}},
 	}
 
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var writes atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodGet {
-					w.WriteHeader(http.StatusOK)
-					_, _ = w.Write([]byte(`{"success":true,"managed_database":{"id":"db-1","db_plan_id":"p-old","resize_pending":false}}`))
-					return
+		for _, status := range []int{http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusTooManyRequests, 0} {
+			name := tc.name
+			if status == 0 {
+				name += "/lost_connection"
+			} else {
+				name += "/" + http.StatusText(status)
+			}
+			t.Run(name, func(t *testing.T) {
+				var writes atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodGet {
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write([]byte(`{"success":true,"managed_database":{"id":"db-1","db_plan_id":"p-old","resize_pending":false}}`))
+						return
+					}
+					writes.Add(1)
+					if status == 0 {
+						h, _, err := w.(http.Hijacker).Hijack()
+						if err == nil {
+							_ = h.Close()
+						}
+						return
+					}
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(`{"message":"upstream failed"}`))
+				}))
+				defer srv.Close()
+
+				c := New(srv.URL+"/api", "tok", 5*time.Second, false)
+				c.retryBaseDelay = time.Millisecond
+				err := tc.call(c)
+				if err == nil {
+					t.Fatalf("%s: expected error on status %d, got nil", name, status)
 				}
-				writes.Add(1)
-				w.WriteHeader(http.StatusBadGateway)
-				_, _ = w.Write([]byte(`{"message":"upstream failed"}`))
+				if got := writes.Load(); got != 1 {
+					t.Fatalf("%s: write attempts = %d; want exactly 1", name, got)
+				}
+			})
+		}
+	}
+}
+
+func TestReadsKeepFourAttemptsOn500(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func(c *Client) error
+	}{
+		{"GetManagedDatabase", func(c *Client) error { _, err := c.GetManagedDatabase(context.Background(), "db-1"); return err }},
+		{"GetTask", func(c *Client) error { _, err := c.GetTask(context.Background(), "task-1"); return err }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"message":"boom"}`))
 			}))
 			defer srv.Close()
 
 			c := New(srv.URL+"/api", "tok", 5*time.Second, false)
-			err := tc.call(c)
-			if err == nil {
-				t.Fatalf("%s: expected error on 502, got nil", tc.name)
+			c.retryBaseDelay = time.Millisecond
+			if err := tc.call(c); err == nil {
+				t.Fatalf("expected error")
 			}
-			if got := writes.Load(); got != 1 {
-				t.Fatalf("%s: write attempts = %d; want exactly 1", tc.name, got)
+			if got := reads.Load(); got != 4 {
+				t.Fatalf("read attempts = %d; want 4", got)
+			}
+		})
+	}
+}
+
+func TestUpgradeManagedDatabaseWithOptions(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := map[string]any{}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		bodies = append(bodies, b)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"success":true,"message":"Upgrade queued; offline during upgrade.","task_id":"task-upg-2"}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL+"/api", "tok", 5*time.Second, false)
+	res, err := c.UpgradeManagedDatabaseWithOptions(context.Background(), "db-1", "8.4", "pg-84")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TaskID != "task-upg-2" || !strings.Contains(res.Message, "offline") {
+		t.Fatalf("result = %+v", res)
+	}
+	if bodies[0]["target_version"] != "8.4" || bodies[0]["parameter_group_id"] != "pg-84" {
+		t.Fatalf("body = %v", bodies[0])
+	}
+	_, err = c.UpgradeManagedDatabaseWithOptions(context.Background(), "db-1", "8.4", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := bodies[1]["parameter_group_id"]; present {
+		t.Fatalf("empty parameterGroupID must be omitted, got %v", bodies[1])
+	}
+}
+
+func TestGetTaskAndUpdateDBParameterGroupWithResult(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		switch r.URL.Path {
+		case "/api/task/t-1":
+			_, _ = w.Write([]byte(`{"success":true,"task":{"id":"t-1","status":"failed","message":"[upgrade] Disk full."}}`))
+		case "/api/db/parameter-group/pg-1":
+			_, _ = w.Write([]byte(`{"success":true,"parameter_group":{"id":"pg-1"},"databases_waiting":2}`))
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL+"/api", "tok", 5*time.Second, false)
+	task, err := c.GetTask(context.Background(), "t-1")
+	if err != nil || task["status"] != "failed" {
+		t.Fatalf("GetTask = %v err=%v", task, err)
+	}
+	res, err := c.UpdateDBParameterGroupWithResult(context.Background(), "pg-1", map[string]any{"parameters": map[string]any{"max_connections": 200}})
+	if err != nil || res["databases_waiting"] != float64(2) {
+		t.Fatalf("UpdateDBParameterGroupWithResult = %v err=%v", res, err)
+	}
+}
+
+func TestUncertainWriteTransportErrorHint(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func(c *Client) error
+	}{
+		{"create", func(c *Client) error {
+			_, err := c.CreateManagedDatabase(context.Background(), map[string]any{})
+			return err
+		}},
+		{"replica", func(c *Client) error {
+			_, err := c.CreateDatabaseReplica(context.Background(), "db-1", nil)
+			return err
+		}},
+		{"upgrade", func(c *Client) error {
+			_, err := c.UpgradeManagedDatabaseWithOptions(context.Background(), "db-1", "8.4", "")
+			return err
+		}},
+		{"restore", func(c *Client) error { return c.RestoreManagedDatabase(context.Background(), "db-1", nil) }},
+		{"restore_pitr", func(c *Client) error { return c.RestoreManagedDatabasePitr(context.Background(), "db-1", nil) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h, _, _ := w.(http.Hijacker).Hijack()
+				_ = h.Close()
+			}))
+			defer srv.Close()
+			err := tc.call(New(srv.URL+"/api", "tok", 5*time.Second, false))
+			if err == nil || !strings.Contains(err.Error(), "may have been created or started") || !strings.Contains(err.Error(), "check the panel") {
+				t.Fatalf("%s: got err=%v, want uncertain-write hint", tc.name, err)
 			}
 		})
 	}

@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   Manages a database parameter group - a named, engine-scoped collection of key→value configuration parameters that can be applied to a managed database. The engine is immutable (changing it forces a new resource); the name and parameters map can be updated in place. Updating parameters sends the full replacement map to the API.
   Supported parameters: Only suffix-free parameters may be managed here (e.g. max_connections, wait_timeout). Memory-size parameters whose values receive a unit suffix from the server (e.g. innodb_buffer_pool_size, shared_buffers) are not supported via Terraform and must be configured through the control panel. Attempting to use a suffix-bearing parameter produces a plan-time error.
-  Parameter groups are a billed add-on: if billing is disabled, all operations fail with HTTP 403. To apply a parameter group to a database, use the dedicated PATCH /database/{id}/parameter-group API action (not yet modelled as a Terraform attribute; planned for a future iaas_managed_database update).
+  Parameter groups are a billed add-on: if billing is disabled, all operations fail with HTTP 403. Attach a group using parameter_group_id on iaas_managed_database. Editing a group changes NO database automatically: attached databases move to parameter_status = "changes_waiting" until you apply the group in the panel or via PATCH /database/{id}/parameter-group (with restart consent when required). Note: the panel's optional engine_version pin on parameter groups is not yet modelled here.
 ---
 
 # iaas_db_parameter_group (Resource)
@@ -14,7 +14,7 @@ Manages a database parameter group - a named, engine-scoped collection of key→
 
 **Supported parameters:** Only suffix-free parameters may be managed here (e.g. `max_connections`, `wait_timeout`). Memory-size parameters whose values receive a unit suffix from the server (e.g. `innodb_buffer_pool_size`, `shared_buffers`) are not supported via Terraform and must be configured through the control panel. Attempting to use a suffix-bearing parameter produces a plan-time error.
 
-Parameter groups are a billed add-on: if billing is disabled, all operations fail with HTTP 403. To apply a parameter group to a database, use the dedicated `PATCH /database/{id}/parameter-group` API action (not yet modelled as a Terraform attribute; planned for a future iaas_managed_database update).
+Parameter groups are a billed add-on: if billing is disabled, all operations fail with HTTP 403. Attach a group using `parameter_group_id` on `iaas_managed_database`. Editing a group changes NO database automatically: attached databases move to `parameter_status = "changes_waiting"` until you apply the group in the panel or via `PATCH /database/{id}/parameter-group` (with restart consent when required). Note: the panel's optional `engine_version` pin on parameter groups is not yet modelled here.
 
 ## Example Usage
 

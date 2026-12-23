@@ -196,7 +196,7 @@ func TestUnitManagedDatabase_asyncUpgradeWaitsAndReportsFailure(t *testing.T) {
 			name: "fails_with_last_error_when_rolled_back",
 			polls: []map[string]any{
 				{"status": "upgrading", "engine_version": "8.0"},
-				{"status": "active", "engine_version": "8.0", "last_error": "Upgrade failed; previous version restored."},
+				{"status": "active", "engine_version": "8.0", "last_error": "[upgrade] Upgrade failed; previous version restored."},
 			},
 			upgradeCode: 200,
 			upgradeBody: map[string]any{"success": true, "task_id": "task-2", "message": "queued"},
@@ -206,7 +206,8 @@ func TestUnitManagedDatabase_asyncUpgradeWaitsAndReportsFailure(t *testing.T) {
 			name:        "upgrade_in_progress_409",
 			upgradeCode: 409,
 			upgradeBody: map[string]any{"success": false, "reason": "upgrade_in_progress", "message": "Wait."},
-			wantErr:     regexp.MustCompile(`already in progress`),
+			timeout:     "30ms",
+			wantErr:     regexp.MustCompile(`(?s)stopped waiting.*background`),
 		},
 		{
 			name: "timeout_names_task_id",
@@ -216,7 +217,7 @@ func TestUnitManagedDatabase_asyncUpgradeWaitsAndReportsFailure(t *testing.T) {
 			upgradeCode: 200,
 			upgradeBody: map[string]any{"success": true, "task_id": "task-slow", "message": "queued"},
 			timeout:     "30ms",
-			wantErr:     regexp.MustCompile(`(?s)timed out.*task-slow`),
+			wantErr:     regexp.MustCompile(`(?s)stopped waiting.*task-slow.*background`),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,6 +245,29 @@ func TestUnitManagedDatabase_asyncUpgradeWaitsAndReportsFailure(t *testing.T) {
 				started = true
 				mu.Unlock()
 				writeJSON(w, tc.upgradeCode, tc.upgradeBody)
+			})
+			srv.Handle("GET", "/task/task-2", func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				curIdx := idx
+				mu.Unlock()
+				if curIdx >= 2 {
+					writeJSON(w, 200, map[string]any{"success": true, "task": map[string]any{"id": "task-2", "status": "failed", "message": "Upgrade failed; previous version restored."}})
+					return
+				}
+				writeJSON(w, 200, map[string]any{"success": true, "task": map[string]any{"id": "task-2", "status": "running", "message": "Upgrading."}})
+			})
+			srv.Handle("GET", "/task/task-1", func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				v := curVer
+				mu.Unlock()
+				if v == "8.4" {
+					writeJSON(w, 200, map[string]any{"success": true, "task": map[string]any{"id": "task-1", "status": "done", "message": "Upgrade completed."}})
+					return
+				}
+				writeJSON(w, 200, map[string]any{"success": true, "task": map[string]any{"id": "task-1", "status": "running", "message": "Upgrading."}})
+			})
+			srv.Handle("GET", "/task/task-slow", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, 200, map[string]any{"success": true, "task": map[string]any{"id": "task-slow", "status": "running", "message": "Upgrading."}})
 			})
 			srv.Handle("GET", itemPath, func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
@@ -273,7 +297,7 @@ func TestUnitManagedDatabase_asyncUpgradeWaitsAndReportsFailure(t *testing.T) {
 					"id": dbID, "name": "upg-db", "engine": "mysql", "engine_version": ver, "status": status,
 					"db_plan_id": planID, "vpc_id": vpcID, "vpc_subnet_id": subnetID,
 					"hypervisor_group_id": "",
-					"port": float64(3306), "admin_user": "dbadmin", "role": "primary",
+					"port":                float64(3306), "admin_user": "dbadmin", "role": "primary",
 					"last_error": lastErr, "error_acknowledged": lastErr == nil,
 				}})
 			})
@@ -445,7 +469,7 @@ resource "iaas_db_backup_policy" "test" {
 				},
 				Config:      cfg("database_ids = []\n  confirm_restart = true"),
 				Destroy:     true,
-				ExpectError: regexp.MustCompile(`(?s)Backup policy is still in use.*Detach them first`),
+				ExpectError: regexp.MustCompile(`(?si)Backup policy is still in use.*detach them first`),
 			},
 		},
 	})

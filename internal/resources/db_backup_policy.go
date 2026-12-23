@@ -24,6 +24,7 @@ var (
 	_ resource.Resource                = &dbBackupPolicyResource{}
 	_ resource.ResourceWithConfigure   = &dbBackupPolicyResource{}
 	_ resource.ResourceWithImportState = &dbBackupPolicyResource{}
+	_ resource.ResourceWithModifyPlan  = &dbBackupPolicyResource{}
 )
 
 // NewDBBackupPolicyResource is the resource constructor registered with the
@@ -248,9 +249,11 @@ func (r *dbBackupPolicyResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Optional: true,
 				Description: "Set to true to confirm the one-time database server restart when attaching " +
 					"or detaching a database turns point-in-time recovery on or off (restarting cuts " +
-					"active connections). Defaults to false and is never sent silently: without true, " +
-					"the API refuses with HTTP 409 restart_confirmation_required and nothing changes. " +
-					"Not returned by the API.",
+					"active connections), and when destroying a policy that still has databases attached " +
+					"(apply confirm_restart = true before destroy so it is saved in state). Checked " +
+					"before creating a policy with pitr_enabled = true and database_ids set so the policy " +
+					"is not created without consent. Defaults to false and is never sent silently. Not " +
+					"returned by the API.",
 			},
 		},
 	}
@@ -272,12 +275,83 @@ func (r *dbBackupPolicyResource) Configure(_ context.Context, req resource.Confi
 	r.client = c
 }
 
+// ModifyPlan checks restart consent before creating a PITR policy with
+// database_ids (so it is never created and tainted) or changing database_ids
+// on a PITR policy without confirm_restart = true.
+func (r *dbBackupPolicyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan dbBackupPolicyModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if plan.PitrEnabled.IsUnknown() || plan.DatabaseIDs.IsUnknown() || plan.ConfirmRestart.IsUnknown() {
+		return
+	}
+	planIDs, diags := stringsFromSet(ctx, plan.DatabaseIDs)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if req.State.Raw.IsNull() {
+		if plan.PitrEnabled.ValueBool() && len(planIDs) > 0 && !plan.ConfirmRestart.ValueBool() {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("confirm_restart"),
+				"Database restart confirmation required",
+				"Creating a backup policy with pitr_enabled = true and database_ids set restarts each attached database once (cutting active connections). Set confirm_restart = true to accept the restart, or create the policy with database_ids empty first.",
+			)
+		}
+		return
+	}
+
+	var state dbBackupPolicyModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if plan.ConfirmRestart.ValueBool() {
+		return
+	}
+	stateIDs, diags := stringsFromSet(ctx, state.DatabaseIDs)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	toAttach, toDetach := ibpDiffIDs(planIDs, stateIDs)
+	if (plan.PitrEnabled.ValueBool() || state.PitrEnabled.ValueBool()) && (len(toAttach) > 0 || len(toDetach) > 0) {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("confirm_restart"),
+			"Database restart confirmation required",
+			"Attaching or detaching a database on a backup policy with point-in-time recovery restarts the database server once and cuts active connections. Set confirm_restart = true on iaas_db_backup_policy to accept the restart.",
+		)
+	}
+}
+
 // Create provisions the backup policy and then attaches the configured
 // database ids one by one, then reads back to get authoritative state.
 func (r *dbBackupPolicyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan dbBackupPolicyModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Defense-in-depth check before POST (in addition to ModifyPlan).
+	attachIDs, diags := stringsFromSet(ctx, plan.DatabaseIDs)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	confirmRestart := plan.ConfirmRestart.ValueBool()
+	if plan.PitrEnabled.ValueBool() && len(attachIDs) > 0 && !confirmRestart {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("confirm_restart"),
+			"Database restart confirmation required",
+			"Creating a backup policy with pitr_enabled = true and database_ids set restarts each attached database once (cutting active connections). Set confirm_restart = true to accept the restart, or create the policy with database_ids empty first.",
+		)
 		return
 	}
 
@@ -296,9 +370,30 @@ func (r *dbBackupPolicyResource) Create(ctx context.Context, req resource.Create
 		return
 	}
 
-	// Persist a minimal destroyable state before side-effects.
-	persistMinimal := func() {
-		_ = resp.State.Set(ctx, dbBackupPolicyModel{
+	// Attach the configured databases one at a time.
+	var attachFailures []string
+	var attachedElems []attr.Value
+	for _, dbID := range attachIDs {
+		if err := r.client.AttachDatabaseToBackupPolicyWithOptions(ctx, id, dbID, confirmRestart); err != nil {
+			d := diagForBackupPolicyErr("Error attaching database to backup policy", err)
+			attachFailures = append(attachFailures, fmt.Sprintf("%s: %s", dbID, d.Detail()))
+			continue
+		}
+		attachedElems = append(attachedElems, types.StringValue(dbID))
+	}
+
+	// Read back so state reflects the server-assigned values (and any databases
+	// that did attach). OpenTofu taints a newly created resource whenever Create
+	// returns an error diagnostic (or an inconsistent-result plan mismatch), so
+	// persist the exact server state and return an explicit error telling the
+	// user how to untaint and retry attaching without recreating the policy.
+	state, notFound, readDiags := r.readState(ctx, id, plan)
+	if notFound || readDiags.HasError() {
+		dbSet := types.SetNull(types.StringType)
+		if len(attachedElems) > 0 {
+			dbSet, _ = types.SetValue(types.StringType, attachedElems)
+		}
+		state = dbBackupPolicyModel{
 			ID:                       types.StringValue(id),
 			Name:                     plan.Name,
 			S3Endpoint:               plan.S3Endpoint,
@@ -317,38 +412,36 @@ func (r *dbBackupPolicyResource) Create(ctx context.Context, req resource.Create
 			RetentionPitrHours:       plan.RetentionPitrHours,
 			EncryptionEnabled:        plan.EncryptionEnabled,
 			Status:                   types.StringValue("active"),
-			DatabaseIDs:              types.SetNull(types.StringType),
+			DatabaseIDs:              dbSet,
 			ConfirmRestart:           plan.ConfirmRestart,
-		})
-	}
-
-	// Attach the configured databases one at a time.
-	attachIDs, diags := stringsFromSet(ctx, plan.DatabaseIDs)
-	resp.Diagnostics.Append(diags...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	confirmRestart := plan.ConfirmRestart.ValueBool()
-	for _, dbID := range attachIDs {
-		if err := r.client.AttachDatabaseToBackupPolicyWithOptions(ctx, id, dbID, confirmRestart); err != nil {
-			resp.Diagnostics.Append(diagForBackupPolicyErr("Error attaching database to backup policy", err))
-			persistMinimal()
+		}
+		if len(attachFailures) == 0 {
+			resp.Diagnostics.Append(readDiags...)
+			if notFound {
+				resp.Diagnostics.AddError("Error creating database backup policy",
+					"the policy disappeared immediately after creation")
+			}
 			return
 		}
 	}
-
-	// Read back so state reflects the server-assigned values.
-	state, notFound, diags := r.readState(ctx, id, plan)
-	resp.Diagnostics.Append(diags...)
-	if notFound {
-		resp.Diagnostics.AddError("Error creating database backup policy",
-			"the policy disappeared immediately after creation")
-		return
-	}
-	if resp.Diagnostics.HasError() {
-		return
-	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	if len(attachFailures) > 0 {
+		resp.Diagnostics.AddError(
+			"Backup policy created, but some databases failed to attach",
+			fmt.Sprintf("The policy %s was created and saved in state with only the databases that attached. Because OpenTofu marks a resource tainted when Create returns an error, run `tofu untaint` (or `terraform untaint`) on this policy and run apply again to attach the remaining database(s) without recreating it. Failures: %s", id, joinLines(attachFailures)),
+		)
+	}
+}
+
+func joinLines(parts []string) string {
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += "; "
+		}
+		out += p
+	}
+	return out
 }
 
 // Read refreshes state from the API. A 404 means the policy was deleted
@@ -430,7 +523,11 @@ func (r *dbBackupPolicyResource) Update(ctx context.Context, req resource.Update
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
 
-// Delete removes the backup policy (the service detaches all databases first).
+// Delete removes the backup policy. When confirm_restart is true in state and
+// databases are attached, it detaches them first (with confirm_restart = true)
+// and then deletes the policy in one step. When confirm_restart is false and
+// a PITR policy still has databases attached, it returns a readable error before
+// changing anything.
 func (r *dbBackupPolicyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state dbBackupPolicyModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -438,7 +535,39 @@ func (r *dbBackupPolicyResource) Delete(ctx context.Context, req resource.Delete
 		return
 	}
 
-	if err := r.client.DeleteDBBackupPolicy(ctx, state.ID.ValueString()); err != nil {
+	id := state.ID.ValueString()
+	stateIDs, diags := stringsFromSet(ctx, state.DatabaseIDs)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if len(stateIDs) > 0 && state.ConfirmRestart.ValueBool() {
+		for i, dbID := range stateIDs {
+			if err := r.client.DetachDatabaseFromBackupPolicyWithOptions(ctx, id, dbID, true); err != nil {
+				remaining := make([]attr.Value, 0, len(stateIDs)-i)
+				for _, rID := range stateIDs[i:] {
+					remaining = append(remaining, types.StringValue(rID))
+				}
+				remSet, _ := types.SetValue(types.StringType, remaining)
+				state.DatabaseIDs = remSet
+				resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+				resp.Diagnostics.Append(diagForBackupPolicyErr("Error detaching database before deleting backup policy", err))
+				return
+			}
+		}
+		emptySet, _ := types.SetValue(types.StringType, []attr.Value{})
+		state.DatabaseIDs = emptySet
+		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+	} else if len(stateIDs) > 0 && state.PitrEnabled.ValueBool() {
+		resp.Diagnostics.AddError(
+			"Backup policy is still in use",
+			"This policy has point-in-time recovery enabled and databases are still attached. Nothing was changed. Set confirm_restart = true and apply so it is saved in state before running destroy (which detaches them and deletes the policy in one step), or remove them from database_ids with confirm_restart = true first.",
+		)
+		return
+	}
+
+	if err := r.client.DeleteDBBackupPolicy(ctx, id); err != nil {
 		resp.Diagnostics.Append(diagForBackupPolicyErr("Error deleting database backup policy", err))
 		return
 	}
@@ -457,7 +586,7 @@ func diagForBackupPolicyErr(summary string, err error) diag.Diagnostic {
 		case client.ReasonPolicyInUse:
 			return diag.NewErrorDiagnostic(
 				"Backup policy is still in use",
-				fmt.Sprintf("One or more attached databases still have point-in-time recovery set up on this policy. Detach them first (with confirm_restart = true if required). Server message: %s", apiErr.Message),
+				fmt.Sprintf("One or more attached databases still have point-in-time recovery set up on this policy. Set confirm_restart = true and apply before running destroy to detach them and delete in one step, or detach them first (with confirm_restart = true if required). Server message: %s", apiErr.Message),
 			)
 		}
 	}

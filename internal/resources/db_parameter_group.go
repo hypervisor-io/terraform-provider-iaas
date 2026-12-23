@@ -122,9 +122,13 @@ func NewDBParameterGroupResource() resource.Resource {
 //     set) - update sends the full replacement map.
 //   - The map is Required on create and updatable in place.
 //
-// Applying a parameter group to a database is done via the separate PATCH
-// /database/{id}/parameter-group endpoint (a db-resource action, not modelled
-// here; noted as a future iaas_managed_database attribute or action).
+// Applying a parameter group to a database is configured via parameter_group_id
+// on iaas_managed_database (PATCH /database/{id}/parameter-group). Editing a
+// group never updates any attached database automatically; each database moves
+// to parameter_status = "changes_waiting" until applied explicitly.
+//
+// Open gap: the panel's optional engine_version field on parameter groups is
+// not yet modelled by this resource.
 type dbParameterGroupResource struct {
 	client *client.Client
 }
@@ -161,9 +165,12 @@ func (r *dbParameterGroupResource) Schema(_ context.Context, _ resource.SchemaRe
 			"the control panel. Attempting to use a suffix-bearing parameter produces a " +
 			"plan-time error.\n\n" +
 			"Parameter groups are a billed add-on: if billing is disabled, all operations " +
-			"fail with HTTP 403. To apply a parameter group to a database, use the " +
-			"dedicated `PATCH /database/{id}/parameter-group` API action (not yet modelled " +
-			"as a Terraform attribute; planned for a future iaas_managed_database update).",
+			"fail with HTTP 403. Attach a group using `parameter_group_id` on " +
+			"`iaas_managed_database`. Editing a group changes NO database automatically: " +
+			"attached databases move to `parameter_status = \"changes_waiting\"` until " +
+			"you apply the group in the panel or via `PATCH /database/{id}/parameter-group` " +
+			"(with restart consent when required). Note: the panel's optional " +
+			"`engine_version` pin on parameter groups is not yet modelled here.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,
@@ -398,7 +405,8 @@ func (r *dbParameterGroupResource) Update(ctx context.Context, req resource.Upda
 		patchBody["name"] = plan.Name.ValueString()
 	}
 
-	if !plan.Parameters.Equal(state.Parameters) {
+	paramsChanged := !plan.Parameters.Equal(state.Parameters)
+	if paramsChanged {
 		paramsMap, diags := parametersToAPIMap(ctx, plan.Parameters)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
@@ -408,9 +416,17 @@ func (r *dbParameterGroupResource) Update(ctx context.Context, req resource.Upda
 	}
 
 	if len(patchBody) > 0 {
-		if _, err := r.client.UpdateDBParameterGroup(ctx, id, patchBody); err != nil {
+		res, err := r.client.UpdateDBParameterGroupWithResult(ctx, id, patchBody)
+		if err != nil {
 			resp.Diagnostics.Append(diagFromErr("Error updating DB parameter group", err))
 			return
+		}
+		if paramsChanged {
+			msg := "Editing a parameter group does not change any database automatically. Apply this group to each database using it (in the panel or via PATCH /database/{id}/parameter-group, with restart consent when required); those databases wait with parameter_status = \"changes_waiting\"."
+			if waiting, ok := res["databases_waiting"].(float64); ok && waiting > 0 {
+				msg = fmt.Sprintf("%d database(s) use this parameter group and were not updated automatically (parameter_status = \"changes_waiting\"). Apply the group to each database in the panel or via PATCH /database/{id}/parameter-group (with restart consent when required).", int(waiting))
+			}
+			resp.Diagnostics.AddWarning("Parameter group changes are not applied automatically", msg)
 		}
 	}
 

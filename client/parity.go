@@ -99,15 +99,15 @@ func (c *Client) BackupManagedDatabaseOfType(ctx context.Context, id, backupType
 }
 
 func (c *Client) PromoteManagedDatabase(ctx context.Context, id string) error {
-	return c.doVoid(ctx, "POST", db(id)+"/promote", nil)
+	return c.doVoidOnce(ctx, "POST", db(id)+"/promote", nil)
 }
 
 func (c *Client) RestoreManagedDatabase(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoidOnce(ctx, "POST", db(id)+"/restore", body)
+	return wrapUncertainWrite("managed database restore", c.doVoidOnce(ctx, "POST", db(id)+"/restore", body))
 }
 
 func (c *Client) RestoreManagedDatabasePitr(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoidOnce(ctx, "POST", db(id)+"/restore-pitr", body)
+	return wrapUncertainWrite("managed database point-in-time restore", c.doVoidOnce(ctx, "POST", db(id)+"/restore-pitr", body))
 }
 
 func (c *Client) RetryManagedDatabasePitr(ctx context.Context, id string) error {

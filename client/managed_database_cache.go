@@ -92,12 +92,13 @@ func truthy(v any) bool {
 }
 
 // RestartManagedDatabaseWithMessage is RestartManagedDatabase returning the panel's
-// message, which says when the whole server is restarted or started.
+// message, which says when the whole server is restarted or started. Sent in a
+// single attempt so a transient 5xx never restarts the engine multiple times.
 func (c *Client) RestartManagedDatabaseWithMessage(ctx context.Context, id string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("RestartManagedDatabase: empty id")
 	}
-	top, err := c.doItem(ctx, "POST", "/database/"+url.PathEscape(id)+"/restart", nil, "")
+	top, err := c.doItemOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/restart", nil, "")
 	if err != nil {
 		return "", err
 	}
