@@ -18,10 +18,11 @@ import (
 // ROUTES (controller-verified - all wrapped in the billing.enabled middleware):
 //
 //	CREATE  POST   /databases                          body {name (req), engine (req:
-//	                                                     mysql|mariadb|postgresql),
+//	                                                     mysql|mariadb|postgresql|valkey|redis),
 //	                                                     engine_version (req), db_plan_id (req),
 //	                                                     vpc_id (req), vpc_subnet_id (req),
-//	                                                     hypervisor_group_id?}
+//	                                                     hypervisor_group_id?, and for valkey/redis
+//	                                                     cache_topology?, persistence_mode?, tls_mode?}
 //	                                                     → 200 {success,message,
 //	                                                     managed_database:{id,status:"deploying",...}}
 //	SHOW    GET    /database/{id}                       → {success,managed_database:{...,
@@ -59,9 +60,9 @@ import (
 //     (deploy failed). Ready="active"; fail="error". GetManagedDatabase IS the poll.
 //   - REPLICA create is identically ASYNC: the replica is its OWN managed_databases
 //     row with status="deploying" → poll GetManagedDatabase(replicaID) until active.
-//   - RESIZE / RESTART / RESET-PASSWORD / RESYNC-REPLICAS are SYNC from the API's
-//     view: the controller updates the row and dispatches a fire-and-forget slave
-//     task, returning immediately. No waiter is needed for them.
+//   - RESTART / RESET-PASSWORD / RESYNC-REPLICAS are SYNC from the API's view: the
+//     controller dispatches a task and returns. No waiter is needed for them.
+//   - RESIZE is only queued: see ResizeManagedDatabaseAndWait (managed_database_cache.go).
 //   - UPGRADE is a HYBRID: validation + the engine_version column write are
 //     SYNCHRONOUS (the row already shows the target version once the call
 //     returns success), but the actual engine upgrade on the box runs
@@ -174,8 +175,8 @@ func (c *Client) DeleteManagedDatabaseWithBackups(ctx context.Context, id string
 
 // ResizeManagedDatabase changes the plan of a managed database in place via PATCH
 // /database/{id}/resize {db_plan_id}. The controller updates db_plan_id on the row
-// (and the backing instance) and dispatches a fire-and-forget configure task, so
-// this is SYNC from the API's view (no status flip / waiter). The new plan storage
+// (and the backing instance) and queues a configure task, so this call returns
+// before the new size is proven (use ResizeManagedDatabaseAndWait). The new plan storage
 // must be >= the current plan's, and the engine must be supported by the new plan,
 // else the controller returns 200 success:false (surfaced by doItem). The
 // "managed_database" envelope is unwrapped.

@@ -21,7 +21,7 @@ import (
 //	                                              (bare array under named key, NOT a paginator)
 //	CREATE  POST   /db/parameter-groups         (PLURAL)
 //	                                              body {name (req), engine (req:
-//	                                                mysql|mariadb|postgresql),
+//	                                                mysql|mariadb|postgresql|valkey|redis),
 //	                                                parameters (req: map[string]any)}
 //	                                              → 200 {success,parameter_group:{id,...}}
 //	UPDATE  PATCH  /db/parameter-group/{id}     (SINGULAR) requires databases.manage
