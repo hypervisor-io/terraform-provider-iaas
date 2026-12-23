@@ -18,7 +18,7 @@
 #   as a Terraform attribute; planned for a future iaas_managed_database update).
 resource "iaas_db_parameter_group" "mysql_custom" {
   name   = "app-mysql-params"
-  engine = "mysql" # mysql | mariadb | postgresql
+  engine = "mysql" # mysql | mariadb | postgresql | valkey | redis
 
   # Only suffix-free parameters here. Memory-size params (e.g.
   # innodb_buffer_pool_size) must be set via the control panel.

@@ -51,6 +51,9 @@ var (
 //	  wal_buffers               → 'MB'
 //	  max_wal_size              → 'MB'
 //
+//	valkey / redis suffix-bearing keys  (suffix 'mb'):
+//	  active-defrag-ignore-bytes → 'mb'
+//
 // mariadb inherits all mysql params (array_merge in PHP) and adds no new
 // suffix-bearing keys of its own.
 var suffixBearingKeys = map[string]map[string]struct{}{
@@ -69,6 +72,12 @@ var suffixBearingKeys = map[string]map[string]struct{}{
 		"max_allowed_packet":       {},
 		"tmp_table_size":           {},
 		"max_heap_table_size":      {},
+	},
+	"valkey": {
+		"active-defrag-ignore-bytes": {},
+	},
+	"redis": {
+		"active-defrag-ignore-bytes": {},
 	},
 	"postgresql": {
 		"shared_buffers":       {},
@@ -176,8 +185,8 @@ func (r *dbParameterGroupResource) Schema(_ context.Context, _ resource.SchemaRe
 			},
 			"engine": schema.StringAttribute{
 				Required: true,
-				Description: "Database engine this group targets: \"mysql\", \"mariadb\", or " +
-					"\"postgresql\". Parameter keys are validated against the engine's catalog. " +
+				Description: "Database engine this group targets: \"mysql\", \"mariadb\", " +
+					"\"postgresql\", \"valkey\" or \"redis\". Parameter keys are validated against the engine's catalog. " +
 					"Immutable; changing it forces a new resource.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),

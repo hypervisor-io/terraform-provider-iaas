@@ -86,7 +86,8 @@ func (r *dbReplicaResource) Schema(ctx context.Context, _ resource.SchemaRequest
 			"a VPC; the replica plan's storage must be >= the primary plan's. The primary, name, and " +
 			"subnet are immutable (changing any forces a new replica); the plan can be changed in place " +
 			"(a resize). To turn a replica into a standalone primary, promote it out-of-band (not modelled " +
-			"as an attribute).",
+			"as an attribute). A Valkey or Redis primary with persistence_mode \"none\" (replica_needs_persistence), " +
+			"or one that requires TLS, which includes every public one (replica_tls_not_supported), cannot have replicas.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,

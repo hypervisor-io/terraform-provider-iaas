@@ -113,7 +113,7 @@ listed here is registered in [`internal/provider/provider.go`](internal/provider
 
 ### Data - managed databases
 
-- `iaas_managed_database` - managed database instance
+- `iaas_managed_database` - managed database instance (MySQL, MariaDB, PostgreSQL) or managed cache (Valkey, Redis)
 - `iaas_db_replica` - read replica (child of a managed database)
 - `iaas_db_parameter_group` - database parameter group
 

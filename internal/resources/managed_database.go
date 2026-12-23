@@ -55,6 +55,9 @@ var (
 	_ resource.Resource                = &managedDatabaseResource{}
 	_ resource.ResourceWithConfigure   = &managedDatabaseResource{}
 	_ resource.ResourceWithImportState = &managedDatabaseResource{}
+
+	_ resource.ResourceWithValidateConfig = &managedDatabaseResource{}
+	_ resource.ResourceWithModifyPlan     = &managedDatabaseResource{}
 )
 
 // NewManagedDatabaseResource is the resource constructor registered with the provider.
@@ -63,7 +66,7 @@ func NewManagedDatabaseResource() resource.Resource {
 }
 
 // managedDatabaseResource manages an iaas_managed_database - a managed DB engine
-// (MySQL/MariaDB/PostgreSQL) backed by a dedicated Cloud Service instance.
+// (MySQL/MariaDB/PostgreSQL) or cache (Valkey/Redis) backed by a dedicated Cloud Service instance.
 type managedDatabaseResource struct {
 	client *client.Client
 }
@@ -96,8 +99,12 @@ type managedDatabaseModel struct {
 	// Action triggers (write-only): changing either re-runs the corresponding
 	// action. ResetPassword → reset-password; ResyncReplicas (T9) →
 	// resync-replicas.
-	ResetPassword  types.String `tfsdk:"reset_password"`
-	ResyncReplicas types.String `tfsdk:"resync_replicas"`
+	CacheTopology   types.String `tfsdk:"cache_topology"`
+	PersistenceMode types.String `tfsdk:"persistence_mode"`
+	TLSMode         types.String `tfsdk:"tls_mode"`
+	RestartRequired types.Bool   `tfsdk:"restart_required"`
+	ResetPassword   types.String `tfsdk:"reset_password"`
+	ResyncReplicas  types.String `tfsdk:"resync_replicas"`
 
 	// DeleteBackups is a delete-time option only: it is sent as delete_backups
 	// on DELETE /database/{id} and is never read back from the API.
@@ -163,8 +170,8 @@ func (r *managedDatabaseResource) Schema(ctx context.Context, _ resource.SchemaR
 			},
 			"engine": schema.StringAttribute{
 				Required: true,
-				Description: "Database engine: \"mysql\", \"mariadb\", or \"postgresql\". Must be supported " +
-					"by db_plan_id. Immutable; changing it forces a new resource.",
+				Description: "Database engine: \"mysql\", \"mariadb\", \"postgresql\", or for a managed " +
+					"cache \"valkey\" or \"redis\". Must be supported by db_plan_id. Immutable; changing it forces a new resource.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
@@ -186,7 +193,8 @@ func (r *managedDatabaseResource) Schema(ctx context.Context, _ resource.SchemaR
 				Required: true,
 				Description: "UUID of the database plan (CPU/RAM/storage sizing). Changeable IN PLACE via " +
 					"a resize - the new plan's storage must be >= the current plan's, and it must still " +
-					"support the engine.",
+					"support the engine. The apply waits until the resize is done (timeouts.update) and fails " +
+					"when the panel takes it back, keeping the previous plan. See restart_required.",
 			},
 			"vpc_id": schema.StringAttribute{
 				Required: true,
@@ -248,6 +256,26 @@ func (r *managedDatabaseResource) Schema(ctx context.Context, _ resource.SchemaR
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
+			"cache_topology": cacheStringAttribute(
+				"Valkey and Redis only. Only \"standalone\" is accepted, which is the default. Set at create; "+
+					"changing it forces a new resource. Empty for the other engines.",
+				"standalone"),
+			"persistence_mode": cacheStringAttribute(
+				"Valkey and Redis only: \"rdb\" (default), \"rdb+aof\" or \"none\". A cache with \"none\" cannot "+
+					"have replicas. Set at create; changing it forces a new resource. A persistence_mode in an "+
+					"applied parameter group takes precedence, and this attribute then keeps its earlier value.",
+				"none", "rdb", "rdb+aof"),
+			"tls_mode": cacheStringAttribute(
+				"Valkey and Redis only: \"optional\" (default) or \"required\". A public subnet always requires "+
+					"TLS. A cache that requires TLS listens on port 6380 only and cannot have replicas. Set at "+
+					"create; changing it forces a new resource.",
+				"optional", "required"),
+			"restart_required": schema.BoolAttribute{
+				Computed: true,
+				Description: "True when a resize waits for the database server to be stopped and started. Use " +
+					"Restart on the database in the panel (a few minutes of downtime); until then it does not " +
+					"use more memory than before.",
+			},
 			"reset_password": schema.StringAttribute{
 				Optional: true,
 				Description: "Write-only trigger token for rotating the admin password. On create it is " +
@@ -295,8 +323,8 @@ func (r *managedDatabaseResource) Schema(ctx context.Context, _ resource.SchemaR
 			},
 			"port": schema.Int64Attribute{
 				Computed: true,
-				Description: "Connection port (3306 for MySQL/MariaDB, 5432 for PostgreSQL). Stable after " +
-					"create.",
+				Description: "Connection port (3306 for MySQL/MariaDB, 5432 for PostgreSQL, 6379 for " +
+					"Valkey/Redis, and 6380 for a cache with tls_mode \"required\"). Stable after create.",
 				PlanModifiers: []planmodifier.Int64{
 					int64planmodifier.UseStateForUnknown(),
 				},
@@ -424,6 +452,20 @@ func (r *managedDatabaseResource) Create(ctx context.Context, req resource.Creat
 		body["parameter_group_id"] = plan.ParameterGroupID.ValueString()
 	}
 
+	for key, value := range map[string]types.String{
+		"cache_topology":   plan.CacheTopology,
+		"persistence_mode": plan.PersistenceMode,
+		"tls_mode":         plan.TLSMode,
+	} {
+		if !value.IsNull() && !value.IsUnknown() && value.ValueString() != "" {
+			body[key] = value.ValueString()
+		}
+	}
+	resp.Diagnostics.Append(r.checkPublicSubnetTLS(ctx, plan.Engine, plan.TLSMode, plan.VPCID, plan.VPCSubnetID)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	created, err := r.client.CreateManagedDatabase(ctx, body)
 	if err != nil {
 		resp.Diagnostics.Append(diagFromErr("Error creating managed database", err))
@@ -524,11 +566,27 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 
 	id := state.ID.ValueString()
 
-	// Resize in place when the plan changed.
+	// Resize in place when the plan changed, and wait for the outcome: a resize
+	// that fails is taken back by the panel, so the new plan is stored only once
+	// it is proven.
 	if !plan.DBPlanID.Equal(state.DBPlanID) {
-		if _, err := r.client.ResizeManagedDatabase(ctx, id, map[string]any{"db_plan_id": plan.DBPlanID.ValueString()}); err != nil {
+		updateTimeout, diags := plan.Timeouts.Update(ctx, defaultUpdateTimeout)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		resizeCtx, cancel := context.WithTimeout(ctx, updateTimeout)
+		result, err := r.client.ResizeManagedDatabaseAndWait(resizeCtx, id, plan.DBPlanID.ValueString(), pollInterval())
+		cancel()
+		if err != nil {
 			resp.Diagnostics.Append(diagFromErr("Error resizing managed database", err))
 			return
+		}
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("db_plan_id"), plan.DBPlanID)...)
+		if result.RestartRequired {
+			resp.Diagnostics.AddWarning("Managed database restart required",
+				"The new size takes effect after the database server is stopped and started: use Restart on "+
+					"this database in the panel (a few minutes of downtime).")
 		}
 	}
 
@@ -707,7 +765,23 @@ func (r *managedDatabaseResource) rotatePassword(ctx context.Context, id string)
 // reset_password trigger and the captured password are preserved verbatim from the
 // prior model (SHOW never returns them).
 func managedDatabaseStateFromAPI(obj map[string]any, prior managedDatabaseModel) managedDatabaseModel {
+	port := int64FromAPI(obj, "port", prior.Port)
+	if p, ok := client.ManagedDatabaseConnectionPort(obj); ok {
+		port = types.Int64Value(int64(p))
+	}
+	// A parameter group may change the persistence mode on the server. The attribute
+	// is create-only here, so following it would plan a replacement of the database.
+	persistence := cacheStringFromAPI(obj, "persistence_mode", prior.PersistenceMode)
+	if group, _ := obj["parameter_group_id"].(string); group != "" &&
+		!prior.PersistenceMode.IsNull() && !prior.PersistenceMode.IsUnknown() {
+		persistence = prior.PersistenceMode
+	}
 	return managedDatabaseModel{
+		CacheTopology:   cacheStringFromAPI(obj, "cache_topology", prior.CacheTopology),
+		PersistenceMode: persistence,
+		TLSMode:         cacheStringFromAPI(obj, "tls_mode", prior.TLSMode),
+		RestartRequired: types.BoolValue(client.ManagedDatabaseRestartRequired(obj)),
+
 		ID:            stringFromAPI(obj, "id", prior.ID),
 		Name:          stringOrPrior(obj, "name", prior.Name),
 		Engine:        stringOrPrior(obj, "engine", prior.Engine),
@@ -729,7 +803,7 @@ func managedDatabaseStateFromAPI(obj map[string]any, prior managedDatabaseModel)
 		// Computed read-only.
 		Status:   stringFromAPI(obj, "status", prior.Status),
 		Host:     nestedStringFromAPI(obj, "public_ip", "ip", prior.Host),
-		Port:     int64FromAPI(obj, "port", prior.Port),
+		Port:     port,
 		Username: computedStringFromAPI(obj, "admin_user", prior.Username),
 		Role:     dbRoleFromAPI(obj, prior.Role),
 
