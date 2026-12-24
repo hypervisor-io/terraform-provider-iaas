@@ -16691,7 +16691,7 @@
       "method": "GET",
       "path": "/api/deleted-database-backups",
       "surface": "user",
-      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Lists the backups of managed databases the account deleted without deleting their backups. Query: database_id (optional), page, per_page. Answer {success, data:[{id, database_id, database_name, engine, engine_version, database_deleted_at, policy_id, backup_type, status, size_bytes, encrypted, created_at, restorable}], meta:{current_page,last_page,per_page,total}}; no object key or path. A backup of another account, or of a live database, is never listed.",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Lists the backups of managed databases the account deleted without deleting their backups. Query: database_id (optional), page, per_page. Answer {success, data:[{id, database_id, database_name, engine, engine_version, database_deleted_at, policy_id, backup_type, status, size_bytes, encrypted, created_at, restorable, not_restorable_reason}], meta:{current_page,last_page,per_page,total}}; no object key or path. Backups of deleted cache cluster members carry restorable:false and not_restorable_reason:\"cluster_member\" (null otherwise). A backup of another account, or of a live database, is never listed.",
       "opentofu": {
         "status": "excluded",
         "reason": "imperative operation on backups of an already-deleted database, not a declarative resource lifecycle; the delete_backups choice at database destroy is modelled on iaas_managed_database"
