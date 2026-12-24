@@ -131,7 +131,8 @@ func (r *s3BucketResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 			"unlike a standalone access key whose secret is shown only once). Standalone access keys " +
 			"can be attached to the bucket with a permission via the attached_keys set; the permission " +
 			"is changed in place. Object-storage operations are not billing-gated at the route level, " +
-			"but a Cloud Service billing record is created for the bucket.",
+			"but a Cloud Service billing record is created for the bucket. A bucket that holds backups of " +
+			"deleted databases is not deleted (HTTP 409 needed_by_backups): delete those backups first.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,

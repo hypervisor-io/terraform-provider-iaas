@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added / Changed
 
+- `iaas_db_backup_policy` has a computed `pitr_warning`: the panel's note about what point-in-time recovery cannot do with these settings (today: `pitr_enabled` with `incremental_frequency = "none"`, where a MySQL or MariaDB database can be restored only up to its last full backup). It is null otherwise and on an older panel; upgrading the provider plans no change. The `pitr_enabled` description now says when each engine sends its logs.
+- Deleting an `iaas_s3_access_key` or `iaas_s3_bucket` that backups of deleted databases still need is refused by the panel with 409 `needed_by_backups`: the error shows the panel's message and how to clear it, and the resource stays in state. A point-in-time restore of a time that cannot be restored (also a time between two restorable spans) answers 422 `target_time_out_of_range`; the panel's message with the nearest times is passed through. The client has `ReasonNeededByBackups` and `ReasonTargetTimeOutOfRange`.
 - `iaas_managed_database` sync fixes for VirtConsole 3.5.5:
   - Added computed `effective_persistence_mode` (the server's actual persistence mode). `persistence_mode` now replaces only when changed in configuration; parameter-group or panel changes never force a replacement, an unset value follows the server, and an imported cache whose server value differs from configuration reports an error instead of replacing.
   - Engine version upgrades now follow `task_id` via `GET /task/{id}` together with `engine_version`, fall back to `engine_version` and `status` when the task cannot be read (403/404 or absent), never fail on non-`[upgrade]` `last_error` text, and detect timeouts only via `context.DeadlineExceeded`.

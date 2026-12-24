@@ -100,7 +100,8 @@ func (r *s3AccessKeyResource) Schema(_ context.Context, _ resource.SchemaRequest
 			"key imported into Terraform will have an empty secret_key. The key can be renamed and " +
 			"activated/deactivated in place. Destroying the resource deletes the key and removes its " +
 			"credentials from the storage servers; if a storage server cannot be reached the destroy " +
-			"fails and can simply be repeated.",
+			"fails and can simply be repeated. A key that backups of deleted databases are still reached " +
+			"with is not deleted (HTTP 409 needed_by_backups): delete those backups first.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,

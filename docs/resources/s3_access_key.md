@@ -3,12 +3,12 @@
 page_title: "iaas_s3_access_key Resource - iaas"
 subcategory: ""
 description: |-
-  Manages a standalone S3 access key that can be attached to buckets (via the iaas_s3_bucket attached_keys set) with a per-bucket permission. The secret key is returned ONLY once, at creation, and is captured into the (sensitive) secret_key attribute and preserved in state thereafter - no read or import can recover it, so a key imported into Terraform will have an empty secret_key. The key can be renamed and activated/deactivated in place. Destroying the resource deletes the key and removes its credentials from the storage servers; if a storage server cannot be reached the destroy fails and can simply be repeated.
+  Manages a standalone S3 access key that can be attached to buckets (via the iaas_s3_bucket attached_keys set) with a per-bucket permission. The secret key is returned ONLY once, at creation, and is captured into the (sensitive) secret_key attribute and preserved in state thereafter - no read or import can recover it, so a key imported into Terraform will have an empty secret_key. The key can be renamed and activated/deactivated in place. Destroying the resource deletes the key and removes its credentials from the storage servers; if a storage server cannot be reached the destroy fails and can simply be repeated. A key that backups of deleted databases are still reached with is not deleted (HTTP 409 needed_by_backups): delete those backups first.
 ---
 
 # iaas_s3_access_key (Resource)
 
-Manages a standalone S3 access key that can be attached to buckets (via the iaas_s3_bucket attached_keys set) with a per-bucket permission. The secret key is returned ONLY once, at creation, and is captured into the (sensitive) secret_key attribute and preserved in state thereafter - no read or import can recover it, so a key imported into Terraform will have an empty secret_key. The key can be renamed and activated/deactivated in place. Destroying the resource deletes the key and removes its credentials from the storage servers; if a storage server cannot be reached the destroy fails and can simply be repeated.
+Manages a standalone S3 access key that can be attached to buckets (via the iaas_s3_bucket attached_keys set) with a per-bucket permission. The secret key is returned ONLY once, at creation, and is captured into the (sensitive) secret_key attribute and preserved in state thereafter - no read or import can recover it, so a key imported into Terraform will have an empty secret_key. The key can be renamed and activated/deactivated in place. Destroying the resource deletes the key and removes its credentials from the storage servers; if a storage server cannot be reached the destroy fails and can simply be repeated. A key that backups of deleted databases are still reached with is not deleted (HTTP 409 needed_by_backups): delete those backups first.
 
 ## Example Usage
 
