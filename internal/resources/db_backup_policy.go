@@ -109,6 +109,7 @@ type dbBackupPolicyModel struct {
 	Status                   types.String `tfsdk:"status"`
 	DatabaseIDs              types.Set    `tfsdk:"database_ids"`
 	ConfirmRestart           types.Bool   `tfsdk:"confirm_restart"`
+	PitrWarning              types.String `tfsdk:"pitr_warning"`
 }
 
 // Metadata sets the resource type name → "<provider>_db_backup_policy".
@@ -204,7 +205,10 @@ func (r *dbBackupPolicyResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Optional: true,
 				Computed: true,
 				Description: "Whether point-in-time recovery (PITR) is enabled. When true, " +
-					"WAL/binlog archives are streamed to S3. Default false.",
+					"PostgreSQL sends its WAL to S3 continuously; MySQL and MariaDB send their binary " +
+					"logs only with each incremental backup, so they can be restored up to the last " +
+					"incremental backup, and with incremental_frequency \"none\" only to the backups " +
+					"themselves. Default false.",
 				PlanModifiers: []planmodifier.Bool{
 					boolplanmodifier.UseStateForUnknown(),
 				},
@@ -244,6 +248,13 @@ func (r *dbBackupPolicyResource) Schema(_ context.Context, _ resource.SchemaRequ
 					"Each database may be attached to at most one backup policy. When attaching or " +
 					"detaching turns point-in-time recovery on or off, confirm_restart must be true " +
 					"or the API refuses with HTTP 409 restart_confirmation_required.",
+			},
+			"pitr_warning": schema.StringAttribute{
+				Computed: true,
+				Description: "A note from the panel about what point-in-time recovery cannot do with " +
+					"these settings (pitr_enabled with incremental_frequency \"none\": a MySQL or MariaDB " +
+					"database can be restored only up to its last full backup). Null when there is nothing " +
+					"to say, or when the panel does not report it.",
 			},
 			"confirm_restart": schema.BoolAttribute{
 				Optional: true,
@@ -742,6 +753,12 @@ func dbpStateFromAPI(obj map[string]any, prior dbBackupPolicyModel) (dbBackupPol
 		m.S3PathPrefix = types.StringValue(v)
 	} else {
 		m.S3PathPrefix = types.StringNull()
+	}
+
+	// Server-derived note: null unless the panel sends a text.
+	m.PitrWarning = types.StringNull()
+	if v, ok := obj["pitr_warning"].(string); ok && v != "" {
+		m.PitrWarning = types.StringValue(v)
 	}
 
 	// Boolean fields: fall back to prior when absent.
