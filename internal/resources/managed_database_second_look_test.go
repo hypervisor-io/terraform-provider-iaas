@@ -388,17 +388,19 @@ func TestR07_H2_Remove(t *testing.T) {
 	)
 }
 
-// N6: setting the same group id already on the server takes ownership
-// (managed mark set with no PATCH) so a later removal plans returning to platform settings.
+// N6: an upgraded/adopted state with parameter_group_id already configured plans
+// "No changes" (no update just for the private mark); the mark is written when
+// another update runs anyway.
 func TestR07b_H2_AdoptedThenRemoved(t *testing.T) {
 	m := newPM(t, "mysql", "8.0")
 	run(t,
 		resource.TestStep{Config: m.cfg("8.0", "")},
 		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_group_id"] = pgA; m.Unlock() }, Config: m.cfg("8.0", grp(pgA, ""))},
-		resource.TestStep{Config: m.cfg("8.0", ""), PlanOnly: true, ExpectNonEmptyPlan: true},
+		resource.TestStep{Config: m.cfg("8.0", grp(pgA, "")), PlanOnly: true},
+		resource.TestStep{Config: m.cfg("8.0", ""), PlanOnly: true},
 	)
 	if len(m.pgBody) != 0 {
-		t.Fatalf("expected ownership takeover without PATCH, got %v", m.pgBody)
+		t.Fatalf("expected no PATCH, got %v", m.pgBody)
 	}
 }
 

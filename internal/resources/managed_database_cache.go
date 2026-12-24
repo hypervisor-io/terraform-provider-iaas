@@ -338,14 +338,9 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 			} else if !resp.Diagnostics.HasError() {
 				resp.Diagnostics.AddWarning(
 					"Parameter group stays attached",
-					fmt.Sprintf("Parameter group %s is attached on the server, but parameter_group_id is omitted and was not set by this provider version. The group stays attached and nothing is changed. To manage it here (no server request), set parameter_group_id = %q and apply once; to return the database to platform settings immediately, detach it in the panel or via PATCH /database/{id}/parameter-group with parameter_group_id: null.", state.ParameterGroupID.ValueString(), state.ParameterGroupID.ValueString()),
+					fmt.Sprintf("Parameter group %s is attached on the server, but parameter_group_id is omitted and was not set by this provider version. The group stays attached and nothing is changed. Detach it in the panel (or via PATCH /database/{id}/parameter-group with parameter_group_id: null) to return to platform settings.", state.ParameterGroupID.ValueString()),
 				)
 			}
-		} else if !resp.Diagnostics.HasError() &&
-			!cfg.ParameterGroupID.IsNull() && !cfg.ParameterGroupID.IsUnknown() && cfg.ParameterGroupID.ValueString() != "" &&
-			cfg.ParameterGroupID.Equal(state.ParameterGroupID) &&
-			string(managed) != "1" {
-			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_status"), types.StringUnknown())...)
 		}
 
 		// 3. Warnings for restarts, unfinished prior parameter-group applies, and pending server states.
