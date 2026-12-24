@@ -1124,6 +1124,7 @@
       "method": "POST",
       "path": "/api/v1/database/{api_managed_database}/vm-backups",
       "surface": "admin",
+      "contract_notes": "Refuses cache cluster members with HTTP 422 reason \"cluster_member\"; back up the cluster instead.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -1152,6 +1153,7 @@
       "method": "PUT",
       "path": "/api/v1/database/{api_managed_database}/vm-backups/settings",
       "surface": "admin",
+      "contract_notes": "Refuses cache cluster members with HTTP 422 reason \"cluster_member\"; back up the cluster instead.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -9967,6 +9969,7 @@
       "method": "PUT",
       "path": "/api/database/{user_dbId}/vm-backups/settings",
       "surface": "user",
+      "contract_notes": "Refuses cache cluster members with HTTP 422 reason \"cluster_member\"; back up the cluster instead.",
       "opentofu": {
         "status": "excluded",
         "reason": "service VM backup toggle (3.3.2) is not modelled by the provider yet; consumer work deferred by owner decision, candidate attribute vm_backups_enabled on the database and cluster resources"
@@ -18164,7 +18167,7 @@
       "method": "GET",
       "path": "/api/v1/deleted-database-backups",
       "surface": "admin",
-      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Same rows as the user list across accounts, plus user_id in each row; query user_id and database_id filter.",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). Same rows as the user list across accounts (including restorable and not_restorable_reason, set to \"cluster_member\" for backups of deleted cache cluster members and null otherwise), plus user_id in each row; query user_id and database_id filter.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
