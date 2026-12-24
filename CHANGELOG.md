@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added / Changed
 
-- Synced the vendored `api-manifest.json` and SHA-256 guard pin to Master 3.5.5 (`01094b20f`), and updated the managed database backup docs and client comments: a MySQL or MariaDB incremental whose latest full backup cannot be built on is now taken as a full backup with an explanatory message instead of failing with a missing-checkpoint refusal.
+- Synced the vendored `api-manifest.json` and its guard to panel 3.5.5. Managed database backups: an incremental backup of a MySQL or MariaDB database is taken as a full backup when the newest full backup cannot be built on, and the answer says so. The docs and client comments describe this.
 - `iaas_db_backup_policy` has a computed `pitr_warning`: the panel's note about what point-in-time recovery cannot do with these settings (today: `pitr_enabled` with `incremental_frequency = "none"`, where a MySQL or MariaDB database can be restored only up to its last full backup). It is null otherwise and on an older panel; upgrading the provider plans no change. The `pitr_enabled` description now says when each engine sends its logs.
 - Deleting an `iaas_s3_access_key` or `iaas_s3_bucket` that backups of deleted databases still need is refused by the panel with 409 `needed_by_backups`: the error shows the panel's message and how to clear it, and the resource stays in state. A point-in-time restore of a time that cannot be restored (also a time between two restorable spans) answers 422 `target_time_out_of_range`; the panel's message with the nearest times is passed through. The client has `ReasonNeededByBackups` and `ReasonTargetTimeOutOfRange`.
 - `iaas_managed_database` sync fixes for VirtConsole 3.5.5:
