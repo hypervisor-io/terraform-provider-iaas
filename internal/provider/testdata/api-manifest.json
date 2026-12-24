@@ -1191,6 +1191,76 @@
       }
     },
     {
+      "id": "admin GET /api/v1/database/{api_managed_database}/acl-users",
+      "method": "GET",
+      "path": "/api/v1/database/{api_managed_database}/acl-users",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      }
+    },
+    {
+      "id": "admin POST /api/v1/database/{api_managed_database}/acl-users",
+      "method": "POST",
+      "path": "/api/v1/database/{api_managed_database}/acl-users",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      }
+    },
+    {
+      "id": "admin POST /api/v1/database/{api_managed_database}/acl-users/sync",
+      "method": "POST",
+      "path": "/api/v1/database/{api_managed_database}/acl-users/sync",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      }
+    },
+    {
+      "id": "admin DELETE /api/v1/database/{api_managed_database}/acl-users/{aclUser}",
+      "method": "DELETE",
+      "path": "/api/v1/database/{api_managed_database}/acl-users/{aclUser}",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      }
+    },
+    {
+      "id": "admin PATCH /api/v1/database/{api_managed_database}/acl-users/{aclUser}",
+      "method": "PATCH",
+      "path": "/api/v1/database/{api_managed_database}/acl-users/{aclUser}",
+      "surface": "admin",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      }
+    },
+    {
       "id": "admin POST /api/v1/database/{managedDatabaseId}/acknowledge-error",
       "method": "POST",
       "path": "/api/v1/database/{managedDatabaseId}/acknowledge-error",
@@ -9975,6 +10045,76 @@
       "mcp": {
         "status": "excluded",
         "reason": "DB-SETTINGS: read-only preview of what applying a parameter group would change; not a managed object, no provider resource or MCP tool reads it yet"
+      }
+    },
+    {
+      "id": "user GET /api/database/{user_dbId}/acl-users",
+      "method": "GET",
+      "path": "/api/database/{user_dbId}/acl-users",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      }
+    },
+    {
+      "id": "user POST /api/database/{user_dbId}/acl-users",
+      "method": "POST",
+      "path": "/api/database/{user_dbId}/acl-users",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      }
+    },
+    {
+      "id": "user POST /api/database/{user_dbId}/acl-users/sync",
+      "method": "POST",
+      "path": "/api/database/{user_dbId}/acl-users/sync",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      }
+    },
+    {
+      "id": "user DELETE /api/database/{user_dbId}/acl-users/{aclUser}",
+      "method": "DELETE",
+      "path": "/api/database/{user_dbId}/acl-users/{aclUser}",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      }
+    },
+    {
+      "id": "user PATCH /api/database/{user_dbId}/acl-users/{aclUser}",
+      "method": "PATCH",
+      "path": "/api/database/{user_dbId}/acl-users/{aclUser}",
+      "surface": "user",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
       }
     },
     {
