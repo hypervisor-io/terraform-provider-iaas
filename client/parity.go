@@ -81,7 +81,9 @@ func (c *Client) BackupManagedDatabase(ctx context.Context, id string) (map[stri
 
 // BackupManagedDatabaseOfType takes an on-demand backup of the given type ("full" or
 // "incremental"). An empty type sends no body, which the server treats as a full backup.
-// An incremental that cannot be taken answers 409 with a reason (nothing is started).
+// For MySQL and MariaDB, an incremental whose latest full backup cannot be built on is
+// taken as a full backup and the message says so; any other incremental that cannot be
+// taken answers 409 with a reason (nothing is started).
 // Full and incremental backups also refuse with 409 backup_in_progress while a
 // backup is pending/in_progress, database_busy for nonterminal source VM work,
 // restore_not_activated, recovery_in_progress, or pitr_reopen_in_progress.
