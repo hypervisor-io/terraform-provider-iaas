@@ -1318,7 +1318,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "409 node_upgrade_required (managed cache only): the host needs an update first; nothing is changed."
+      "contract_notes": "409 node_upgrade_required (managed cache only): the host needs an update first; nothing is changed. 422 cluster_member_promote_not_supported for a cache cluster member."
     },
     {
       "id": "admin POST /api/v1/database/{managedDatabaseId}/replica",
@@ -1384,6 +1384,7 @@
       "method": "POST",
       "path": "/api/v1/database/{managedDatabaseId}/resync-replica",
       "surface": "admin",
+      "contract_notes": "409 cluster_member for a cache cluster member.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -9868,6 +9869,7 @@
       "method": "POST",
       "path": "/api/database/{user_dbId}/resync-replica",
       "surface": "user",
+      "contract_notes": "409 cluster_member for a cache cluster member.",
       "opentofu": {
         "status": "excluded",
         "reason": "imperative action, not representable as declarative IaC"
@@ -18686,6 +18688,7 @@
       "method": "PATCH",
       "path": "/api/v1/cache-cluster/{clusterId}/parameter-group",
       "surface": "admin",
+      "contract_notes": "422 replica_needs_persistence when the group sets persistence_mode to none on a cluster with replicas_per_shard > 0.",
       "opentofu": {
         "status": "excluded",
         "reason": "Cache clusters are beta; OpenTofu provider and MCP coverage pending GA."
@@ -19011,6 +19014,7 @@
       "method": "PATCH",
       "path": "/api/cache-cluster/{clusterId}/parameter-group",
       "surface": "user",
+      "contract_notes": "422 replica_needs_persistence when the group sets persistence_mode to none on a cluster with replicas_per_shard > 0.",
       "opentofu": {
         "status": "excluded",
         "reason": "Cache clusters are beta; OpenTofu provider and MCP coverage pending GA."
