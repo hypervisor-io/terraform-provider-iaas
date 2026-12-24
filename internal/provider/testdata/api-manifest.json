@@ -1204,7 +1204,8 @@
       "mcp": {
         "status": "excluded",
         "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
-      }
+      },
+      "contract_notes": "422 managed_by_cluster for a cache cluster member (ACL users are managed at the cluster level)."
     },
     {
       "id": "admin POST /api/v1/database/{api_managed_database}/acl-users",
@@ -9757,7 +9758,7 @@
         "status": "covered",
         "tool": "user.managed_database.promote"
       },
-      "contract_notes": "409 node_upgrade_required (managed cache only): the host needs an update first; nothing is changed."
+      "contract_notes": "409 node_upgrade_required (managed cache only): the host needs an update first; nothing is changed. 422 cluster_member_promote_not_supported for a cache cluster member."
     },
     {
       "id": "user POST /api/database/{user_dbId}/replica",
@@ -10064,7 +10065,8 @@
       "mcp": {
         "status": "excluded",
         "reason": "Cache ACL users are beta; OpenTofu provider and MCP coverage pending GA."
-      }
+      },
+      "contract_notes": "422 managed_by_cluster for a cache cluster member (ACL users are managed at the cluster level)."
     },
     {
       "id": "user POST /api/database/{user_dbId}/acl-users",
@@ -10172,7 +10174,7 @@
       "method": "PATCH",
       "path": "/api/db/parameter-group/{user_parameterGroupId}",
       "surface": "user",
-      "contract_notes": "NODE-2: every parameter value is checked against the engine catalogue: an integer or float in range (sign, decimal point and exponent forms accepted, with or without the catalogue unit), an enum member, a boolean, or a string matching the catalogue pattern (timezone: letters, digits and _ + - / :). Anything else answers 422 with a validation error under parameters.<name>. No field changed; the OpenTofu provider and the MCP server need no change. Parameter groups section (DB-GROUPS): optional engine_version; 422 on engine_version when a database that uses the group runs another version. Additive response field databases_waiting: how many databases keep their settings until the group is applied again. An edit changes no server.",
+      "contract_notes": "NODE-2: every parameter value is checked against the engine catalogue: an integer or float in range (sign, decimal point and exponent forms accepted, with or without the catalogue unit), an enum member, a boolean, or a string matching the catalogue pattern (timezone: letters, digits and _ + - / :). Anything else answers 422 with a validation error under parameters.<name>. No field changed; the OpenTofu provider and the MCP server need no change. Parameter groups section (DB-GROUPS): optional engine_version; 422 on engine_version when a database that uses the group runs another version. Additive response field databases_waiting: how many databases keep their settings until the group is applied again. An edit changes no server. 422 replica_needs_persistence when setting persistence_mode to none on a group attached to a cache cluster with replicas_per_shard > 0.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_db_parameter_group"
@@ -18738,7 +18740,8 @@
       "mcp": {
         "status": "excluded",
         "reason": "Cache clusters are beta; OpenTofu provider and MCP coverage pending GA."
-      }
+      },
+      "contract_notes": "409 cluster_not_active when no primary cluster node is available to manage ACL users."
     },
     {
       "id": "admin POST /api/v1/cache-cluster/{clusterId}/acl-users/sync",
@@ -18893,7 +18896,7 @@
         "status": "excluded",
         "reason": "Cache clusters are beta; OpenTofu provider and MCP coverage pending GA."
       },
-      "contract_notes": "tls_mode of a cache cluster answers disabled (it answered optional, although clusters serve no TLS in this version). tls_mode required on create keeps answering 422 cluster_tls_not_supported."
+      "contract_notes": "tls_mode of a cache cluster answers disabled (it answered optional, although clusters serve no TLS in this version). tls_mode required on create keeps answering 422 cluster_tls_not_supported. 422 replica_needs_persistence when replicas_per_shard > 0 and the selected parameter group sets persistence_mode to none."
     },
     {
       "id": "user DELETE /api/cache-cluster/{clusterId}",
@@ -19050,7 +19053,8 @@
       "mcp": {
         "status": "excluded",
         "reason": "Cache clusters are beta; OpenTofu provider and MCP coverage pending GA."
-      }
+      },
+      "contract_notes": "409 cluster_not_active when no primary cluster node is available to manage ACL users."
     },
     {
       "id": "user POST /api/cache-cluster/{clusterId}/acl-users/sync",
@@ -19177,7 +19181,7 @@
         "status": "excluded",
         "reason": "Cache clusters are beta; OpenTofu provider and MCP coverage pending GA."
       },
-      "contract_notes": "tls_mode of a cache cluster answers disabled (it answered optional, although clusters serve no TLS in this version). tls_mode required on create keeps answering 422 cluster_tls_not_supported."
+      "contract_notes": "tls_mode of a cache cluster answers disabled (it answered optional, although clusters serve no TLS in this version). tls_mode required on create keeps answering 422 cluster_tls_not_supported. 422 replica_needs_persistence when replicas_per_shard > 0 and the selected parameter group sets persistence_mode to none."
     }
   ]
 }
