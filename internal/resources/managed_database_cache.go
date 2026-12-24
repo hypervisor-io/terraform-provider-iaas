@@ -295,22 +295,28 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 			return
 		}
 
-		// 1. persistence_mode: replace only when the user changed it in config.
+		// 1. persistence_mode: replace only when the user changed it in config
+		//    and it does not already match effective_persistence_mode.
 		if !cfg.PersistenceMode.IsNull() && !cfg.PersistenceMode.IsUnknown() &&
 			!state.PersistenceMode.IsNull() && !state.PersistenceMode.IsUnknown() &&
 			!cfg.PersistenceMode.Equal(state.PersistenceMode) {
+			matchesEffective := !state.EffectivePersistenceMode.IsNull() &&
+				!state.EffectivePersistenceMode.IsUnknown() &&
+				cfg.PersistenceMode.Equal(state.EffectivePersistenceMode)
 			switch {
+			case matchesEffective:
+				// T3: configured value already matches what runs on the server; adopt in place.
 			case origin.imported:
 				resp.Diagnostics.AddAttributeError(
 					path.Root("persistence_mode"),
 					"Imported cache persistence_mode differs from configuration",
-					fmt.Sprintf("This cache was imported and the server reports persistence_mode %q (see effective_persistence_mode), which differs from configured %q. Automatic replacement is refused to avoid destroying a cache whose server value may come from a parameter group. Omit persistence_mode or set it to %q to adopt the server value, or use tofu taint iaas_managed_database.<name> (not -replace) to recreate the cache intentionally.", state.PersistenceMode.ValueString(), cfg.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
+					fmt.Sprintf("This cache was imported and the server reports persistence_mode %q (see effective_persistence_mode), which differs from configured %q. Automatic replacement is refused to avoid destroying a cache whose server value may come from a parameter group. Omit persistence_mode or set it to %q to adopt the server value, or run tofu taint on this resource address (not -replace) to recreate the cache intentionally.", state.PersistenceMode.ValueString(), cfg.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
 				)
-			case origin.unset:
+			case origin.unset || origin.configured == "":
 				resp.Diagnostics.AddAttributeError(
 					path.Root("persistence_mode"),
 					"Cache persistence_mode differs from server value",
-					fmt.Sprintf("persistence_mode was unset at create and the server now reports %q (see effective_persistence_mode), which differs from configured %q. Automatic replacement is refused to avoid destroying the cache. Omit persistence_mode or set it to %q to adopt the server value, or use tofu taint iaas_managed_database.<name> (not -replace) to recreate the cache intentionally.", state.PersistenceMode.ValueString(), cfg.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
+					fmt.Sprintf("persistence_mode was unset at create (or state predates origin tracking) and the server now reports %q (see effective_persistence_mode), which differs from configured %q. Automatic replacement is refused to avoid destroying the cache. Omit persistence_mode or set it to %q to adopt the server value, or run tofu taint on this resource address (not -replace) to recreate the cache intentionally.", state.PersistenceMode.ValueString(), cfg.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
 				)
 			default:
 				resp.RequiresReplace.Append(path.Root("persistence_mode"))
@@ -320,26 +326,34 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 		// 2. Removing a previously configured parameter_group_id returns the database
 		//    to platform settings (visible in plan). Databases that never had a group
 		//    in config are left alone, with a warning so the user knows it stays attached.
+		//    N6: setting the same parameter_group_id takes the group over (sets the
+		//    managed mark in Update with no HTTP request) so a later removal works.
+		managed, mdiags := req.Private.GetKey(ctx, parameterGroupManagedKey)
+		resp.Diagnostics.Append(mdiags...)
 		if cfg.ParameterGroupID.IsNull() &&
 			!state.ParameterGroupID.IsNull() && !state.ParameterGroupID.IsUnknown() && state.ParameterGroupID.ValueString() != "" {
-			managed, mdiags := req.Private.GetKey(ctx, parameterGroupManagedKey)
-			resp.Diagnostics.Append(mdiags...)
 			if !resp.Diagnostics.HasError() && string(managed) == "1" {
 				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_group_id"), types.StringNull())...)
 				plan.ParameterGroupID = types.StringNull()
 			} else if !resp.Diagnostics.HasError() {
 				resp.Diagnostics.AddWarning(
 					"Parameter group stays attached",
-					fmt.Sprintf("Parameter group %s is attached on the server, but parameter_group_id is omitted and was not set by this provider version. The group stays attached and nothing is changed. To manage it here, set parameter_group_id = %q; to return the database to platform settings, detach it in the panel or via PATCH /database/{id}/parameter-group with parameter_group_id: null.", state.ParameterGroupID.ValueString(), state.ParameterGroupID.ValueString()),
+					fmt.Sprintf("Parameter group %s is attached on the server, but parameter_group_id is omitted and was not set by this provider version. The group stays attached and nothing is changed. To manage it here (no server request), set parameter_group_id = %q and apply once; to return the database to platform settings immediately, detach it in the panel or via PATCH /database/{id}/parameter-group with parameter_group_id: null.", state.ParameterGroupID.ValueString(), state.ParameterGroupID.ValueString()),
 				)
 			}
+		} else if !resp.Diagnostics.HasError() &&
+			!cfg.ParameterGroupID.IsNull() && !cfg.ParameterGroupID.IsUnknown() && cfg.ParameterGroupID.ValueString() != "" &&
+			cfg.ParameterGroupID.Equal(state.ParameterGroupID) &&
+			string(managed) != "1" {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_status"), types.StringUnknown())...)
 		}
 
 		// 3. Warnings for restarts, unfinished prior parameter-group applies, and pending server states.
-		hasPlanPG, _, pgChanged, pgRemoving, pgRestartNow := parameterGroupPlanActions(plan, state)
+		hasPlanPG, hasStatePG, pgChanged, pgRemoving, pgRestartNow := parameterGroupPlanActions(plan, state)
 		pendingPG, pdiags := getPendingParameterGroup(ctx, req.Private)
 		resp.Diagnostics.Append(pdiags...)
-		pgPendingRetry := !resp.Diagnostics.HasError() && ((hasPlanPG && pendingPG == plan.ParameterGroupID.ValueString()) ||
+		clearAlreadyDone := pendingPG == parameterGroupApplyClearValue && plan.ParameterGroupID.IsNull() && !hasStatePG && state.ParameterStatus.ValueString() != "failed"
+		pgPendingRetry := !resp.Diagnostics.HasError() && !clearAlreadyDone && ((hasPlanPG && pendingPG == plan.ParameterGroupID.ValueString()) ||
 			(plan.ParameterGroupID.IsNull() && pendingPG == parameterGroupApplyClearValue))
 		if pgPendingRetry && !pgChanged && !pgRemoving && !pgRestartNow {
 			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_status"), types.StringUnknown())...)

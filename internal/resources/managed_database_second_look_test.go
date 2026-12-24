@@ -388,17 +388,17 @@ func TestR07_H2_Remove(t *testing.T) {
 	)
 }
 
-// N6: a group already on the server before config adoption stays attached with
-// a plan warning when omitted.
-func TestR07b_H2_AdoptedThenRemovedWarns(t *testing.T) {
+// N6: setting the same group id already on the server takes ownership
+// (managed mark set with no PATCH) so a later removal plans returning to platform settings.
+func TestR07b_H2_AdoptedThenRemoved(t *testing.T) {
 	m := newPM(t, "mysql", "8.0")
 	run(t,
 		resource.TestStep{Config: m.cfg("8.0", "")},
 		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_group_id"] = pgA; m.Unlock() }, Config: m.cfg("8.0", grp(pgA, ""))},
-		resource.TestStep{Config: m.cfg("8.0", ""), PlanOnly: true},
+		resource.TestStep{Config: m.cfg("8.0", ""), PlanOnly: true, ExpectNonEmptyPlan: true},
 	)
 	if len(m.pgBody) != 0 {
-		t.Fatalf("expected group to stay attached without PATCH, got %v", m.pgBody)
+		t.Fatalf("expected ownership takeover without PATCH, got %v", m.pgBody)
 	}
 }
 
@@ -654,4 +654,240 @@ func TestN9_MariaDB_DoesNotListRedoLogCapacity(t *testing.T) {
 	if vResp.Diagnostics.HasError() {
 		t.Fatalf("expected MariaDB not to list innodb_redo_log_capacity as suffix-bearing, got: %v", vResp.Diagnostics)
 	}
+}
+
+// --- Third-look probes (T1-T4) ---
+
+func strictPG(m *pm) {
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		if g, ok := b["parameter_group_id"].(string); ok && g == "" {
+			return 422, map[string]any{"message": "send null"}
+		}
+		m.db["parameter_group_id"] = b["parameter_group_id"]
+		m.db["parameter_status"] = "in_sync"
+		return 200, map[string]any{"success": true}
+	}
+}
+
+func TestS1_ClearRefusedThenClearedInPanel(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		return 409, map[string]any{"success": false, "reason": "restart_confirmation_required", "message": "m"}
+	}
+	c := m.cfg("8.0", "")
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", grp(pgA, ""))},
+		resource.TestStep{Config: c, ExpectError: re(`restart`)},
+		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_group_id"] = nil; strictPG(m); m.pgBody = nil; m.Unlock() }, Config: c},
+		resource.TestStep{Config: c, PlanOnly: true},
+	)
+}
+
+func TestS2_ClearTimesOutThenFinishes(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		m.db["parameter_status"] = "applying"
+		return 200, map[string]any{"success": true}
+	}
+	c := m.cfg("8.0", "parameter_group_restart = \"now\"\n  timeouts { update = \"1s\" }")
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", grp(pgA, ""))},
+		resource.TestStep{Config: c, ExpectError: re(`Timed out`)},
+		resource.TestStep{PreConfig: func() {
+			m.Lock()
+			m.db["parameter_group_id"] = nil
+			m.db["parameter_status"] = nil
+			strictPG(m)
+			m.pgBody = nil
+			m.Unlock()
+		}, Config: c},
+		resource.TestStep{Config: c, PlanOnly: true},
+	)
+}
+
+func TestS3_ReadRefusedDuringUpgradeKeepsMark(t *testing.T) {
+	for _, code := range []int{401, 403, 429} {
+		m := newPM(t, "mysql", "8.0")
+		upOK(m)
+		up := m.onUpg
+		bad := false
+		m.onUpg = func(m *pm, b map[string]any) (int, map[string]any) {
+			c, o := up(m, b)
+			m.db["engine_version"] = "8.0"
+			m.task = nil
+			bad = true
+			return c, o
+		}
+		strictPG(m)
+		m.srv.Handle("GET", "/database/"+pid, func(w http.ResponseWriter, r *http.Request) {
+			m.Lock()
+			defer m.Unlock()
+			if m.gone {
+				writeJSON(w, 404, map[string]any{})
+				return
+			}
+			if bad {
+				writeJSON(w, code, map[string]any{"message": "refused"})
+				return
+			}
+			writeJSON(w, 200, map[string]any{"success": true, "managed_database": m.db})
+		})
+		c := m.cfg("8.4", grp(pgB, "now"))
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			run(t,
+				resource.TestStep{Config: m.cfg("8.0", grp(pgA, ""))},
+				resource.TestStep{Config: c, ExpectError: re(`.`)},
+				resource.TestStep{PreConfig: func() { m.Lock(); bad = false; m.db["engine_version"] = "8.4"; m.Unlock() }, Config: c},
+				resource.TestStep{Config: c, PlanOnly: true},
+			)
+			if len(m.pgBody) != 1 {
+				t.Errorf("change lost: expected 1 PATCH, got %v", m.pgBody)
+			}
+		})
+	}
+}
+
+func TestS4_GiveUpAndRevert(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		return 422, map[string]any{"success": false, "reason": "parameters_exceed_memory", "message": "m"}
+	}
+	a := m.cfg("8.0", grp(pgA, ""))
+	run(t,
+		resource.TestStep{Config: a},
+		resource.TestStep{Config: m.cfg("8.0", grp(pgB, "")), ExpectError: re(`.`)},
+		resource.TestStep{Config: a},
+		resource.TestStep{Config: a, PlanOnly: true},
+		resource.TestStep{Config: m.cfg("8.0", ""), ExpectError: re(`.`)},
+		resource.TestStep{Config: a},
+		resource.TestStep{Config: a, PlanOnly: true},
+	)
+}
+
+func TestS5_PanelAppliedItMeanwhile(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	upOK(m)
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		return 409, map[string]any{"success": false, "reason": "restart_confirmation_required", "message": "m"}
+	}
+	c := m.cfg("8.4", grp(pgB, ""))
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", grp(pgA, ""))},
+		resource.TestStep{Config: c, ExpectError: re(`.`)},
+		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_status"] = "in_sync"; strictPG(m); m.pgBody = nil; m.Unlock() }, Config: c},
+		resource.TestStep{Config: c, PlanOnly: true},
+	)
+}
+
+func TestS6_UpgradeTimesOut(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	strictPG(m)
+	m.onUpg = func(m *pm, b map[string]any) (int, map[string]any) {
+		m.db["parameter_group_id"] = pgB
+		m.db["parameter_status"] = "changes_waiting"
+		return 200, map[string]any{"success": true, "task_id": "t1"}
+	}
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", grp(pgA, ""))},
+		resource.TestStep{Config: m.cfg("8.4", grp(pgB, "now")+"\n  timeouts { update = \"1s\" }"), ExpectError: re(`continues running`)},
+		resource.TestStep{PreConfig: func() { m.Lock(); m.db["engine_version"] = "8.4"; m.Unlock() }, Config: m.cfg("8.4", grp(pgB, "now"))},
+		resource.TestStep{Config: m.cfg("8.4", grp(pgB, "now")), PlanOnly: true},
+	)
+	if len(m.pgBody) != 1 {
+		t.Fatal(m.pgBody)
+	}
+}
+
+func TestS7_ClearPendingWithOtherEdit(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	upOK(m)
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		return 409, map[string]any{"success": false, "reason": "restart_confirmation_required", "message": "m"}
+	}
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", grp(pgA, ""))},
+		resource.TestStep{Config: m.cfg("8.0", ""), ExpectError: re(`restart`)},
+		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_group_id"] = nil; strictPG(m); m.pgBody = nil; m.Unlock() }, Config: m.cfg("8.4", "")},
+	)
+}
+
+func setMode(m *pm, v string) func() {
+	return func() { m.Lock(); m.db["persistence_mode"] = v; m.Unlock() }
+}
+
+func TestS8_AlignToEffective(t *testing.T) {
+	m := newPM(t, "valkey", "8")
+	run(t,
+		resource.TestStep{Config: m.cfg("8", `persistence_mode = "rdb"`)},
+		// Refresh picks up effective_persistence_mode = "none" from the server,
+		// then setting persistence_mode = "none" updates in place (never replaces).
+		resource.TestStep{PreConfig: setMode(m, "none"), RefreshState: true},
+		resource.TestStep{
+			Config:           m.cfg("8", `persistence_mode = "none"`),
+			ConfigPlanChecks: act(plancheck.ResourceActionUpdate),
+		},
+		resource.TestStep{Config: m.cfg("8", `persistence_mode = "none"`), PlanOnly: true},
+	)
+}
+
+func TestS9_RefusalAdviceWorks(t *testing.T) {
+	m := newPM(t, "valkey", "8")
+	m.db["persistence_mode"] = "rdb"
+	rdb := m.cfg("8", `persistence_mode = "rdb"`)
+	run(t,
+		resource.TestStep{Config: m.cfg("8", "")},
+		resource.TestStep{PreConfig: setMode(m, "none"), RefreshState: true},
+		resource.TestStep{Config: rdb, PlanOnly: true, ExpectError: re(`Automatic replacement is refused`)},
+		resource.TestStep{Config: m.cfg("8", `persistence_mode = "none"`), PlanOnly: true},
+		resource.TestStep{Config: m.cfg("8", ""), PlanOnly: true},
+	)
+}
+
+// T4: missing private-state origin (released 97d00c9 state) behaves as unset at
+// create: refuses automatic replacement with a readable message instead of replacing.
+func TestT4_MissingOrigin_RefusesInsteadOfReplace(t *testing.T) {
+	r := resources.NewManagedDatabaseResource().(fwresource.ResourceWithModifyPlan)
+	var sResp fwresource.SchemaResponse
+	r.(fwresource.Resource).Schema(context.Background(), fwresource.SchemaRequest{}, &sResp)
+	objType := sResp.Schema.Type().TerraformType(context.Background()).(tftypes.Object)
+	mk := func(pmode, eff string) tftypes.Value {
+		vals := map[string]tftypes.Value{}
+		for name, ty := range objType.AttributeTypes {
+			vals[name] = tftypes.NewValue(ty, nil)
+		}
+		vals["id"] = tftypes.NewValue(tftypes.String, pid)
+		vals["name"] = tftypes.NewValue(tftypes.String, "p")
+		vals["engine"] = tftypes.NewValue(tftypes.String, "valkey")
+		vals["engine_version"] = tftypes.NewValue(tftypes.String, "8")
+		vals["db_plan_id"] = tftypes.NewValue(tftypes.String, "35500000-1111-0000-0000-000000000002")
+		vals["vpc_id"] = tftypes.NewValue(tftypes.String, "35500000-1111-0000-0000-000000000003")
+		vals["vpc_subnet_id"] = tftypes.NewValue(tftypes.String, "35500000-1111-0000-0000-000000000004")
+		vals["persistence_mode"] = tftypes.NewValue(tftypes.String, pmode)
+		vals["effective_persistence_mode"] = tftypes.NewValue(tftypes.String, eff)
+		return tftypes.NewValue(objType, vals)
+	}
+	var mpResp fwresource.ModifyPlanResponse
+	mpResp.Plan = tfsdk.Plan{Schema: sResp.Schema, Raw: mk("rdb", "none")}
+	r.ModifyPlan(context.Background(), fwresource.ModifyPlanRequest{
+		Config: tfsdk.Config{Schema: sResp.Schema, Raw: mk("rdb", "none")},
+		State:  tfsdk.State{Schema: sResp.Schema, Raw: mk("none", "none")},
+		Plan:   tfsdk.Plan{Schema: sResp.Schema, Raw: mk("rdb", "none")},
+	}, &mpResp)
+	if len(mpResp.RequiresReplace) != 0 {
+		t.Fatalf("expected no RequiresReplace for missing origin, got %v", mpResp.RequiresReplace)
+	}
+	if !mpResp.Diagnostics.HasError() || !strings.Contains(mpResp.Diagnostics.Errors()[0].Summary(), "persistence_mode differs") {
+		t.Fatalf("expected refusal diagnostic for missing origin, got %v", mpResp.Diagnostics)
+	}
+}
+
+func TestS10_RemoveAttributeThenPanelChangeThenBack(t *testing.T) {
+	m := newPM(t, "valkey", "8")
+	rdb := m.cfg("8", `persistence_mode = "rdb"`)
+	run(t,
+		resource.TestStep{Config: rdb},
+		resource.TestStep{Config: m.cfg("8", "")},
+		resource.TestStep{PreConfig: setMode(m, "none"), Config: m.cfg("8", ""), PlanOnly: true},
+		resource.TestStep{Config: rdb, PlanOnly: true},
+	)
 }

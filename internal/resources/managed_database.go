@@ -36,6 +36,13 @@ const (
 	parameterGroupApplyClearValue = "__clear__"
 )
 
+type upgradeRequestRefusedError struct {
+	cause error
+}
+
+func (e *upgradeRequestRefusedError) Error() string { return e.cause.Error() }
+func (e *upgradeRequestRefusedError) Unwrap() error { return e.cause }
+
 type taskRunningTimeoutError struct {
 	timeout time.Duration
 	cause   error
@@ -663,7 +670,10 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 
-	if !plan.PersistenceMode.Equal(state.PersistenceMode) {
+	matchesEffective := !plan.PersistenceMode.IsNull() && !plan.PersistenceMode.IsUnknown() &&
+		!state.EffectivePersistenceMode.IsNull() && !state.EffectivePersistenceMode.IsUnknown() &&
+		plan.PersistenceMode.Equal(state.EffectivePersistenceMode)
+	if !plan.PersistenceMode.Equal(state.PersistenceMode) && !matchesEffective {
 		resp.Diagnostics.AddAttributeError(
 			path.Root("persistence_mode"),
 			"persistence_mode cannot be changed in place",
@@ -701,8 +711,16 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	pgPendingRetry := (hasPlanPG && pendingPG == plan.ParameterGroupID.ValueString()) ||
-		(plan.ParameterGroupID.IsNull() && pendingPG == parameterGroupApplyClearValue)
+	clearAlreadyDone := pendingPG == parameterGroupApplyClearValue && plan.ParameterGroupID.IsNull() && !hasStatePG && state.ParameterStatus.ValueString() != "failed"
+	if clearAlreadyDone {
+		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, "")...)
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, nil)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+	pgPendingRetry := !clearAlreadyDone && ((hasPlanPG && pendingPG == plan.ParameterGroupID.ValueString()) ||
+		(plan.ParameterGroupID.IsNull() && pendingPG == parameterGroupApplyClearValue))
 	versionChanging := !plan.EngineVersion.Equal(state.EngineVersion)
 	applyTimeout, diags := plan.Timeouts.Update(ctx, defaultUpdateTimeout)
 	resp.Diagnostics.Append(diags...)
@@ -715,7 +733,7 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 	pgDone := false
 	if versionChanging && pgRemoving {
 		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, parameterGroupApplyClearValue)...)
-		pgBody := buildParameterGroupBody(plan, true)
+		pgBody := buildParameterGroupBody(plan)
 		if settled, ok := r.applyParameterGroupAndWait(ctx, id, pgBody, plan, state, origin, applyTimeout, resp); !ok {
 			if settled != nil {
 				resp.Diagnostics.Append(resp.State.Set(ctx, *settled)...)
@@ -745,8 +763,10 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 			}
 		}
 		if err := r.upgradeEngineVersion(ctx, id, state.EngineVersion.ValueString(), plan.EngineVersion.ValueString(), upgradePGID, upgradeTimeout); err != nil {
+			// T2: clear the pending mark ONLY when the upgrade POST itself was refused.
+			var refErr *upgradeRequestRefusedError
 			var apiErr *client.APIError
-			if upgradePGID != "" && errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Reason != client.ReasonUpgradeInProgress {
+			if upgradePGID != "" && errors.As(err, &refErr) && errors.As(refErr.cause, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Reason != client.ReasonUpgradeInProgress {
 				resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, "")...)
 			}
 			resp.Diagnostics.Append(diagForUpgradeErr(err))
@@ -761,14 +781,14 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 	// apply stayed open in private state.
 	if !pgDone && (pgChanged || pgRemoving || pgRestartNow || pgPendingRetry) {
 		pendingTarget := parameterGroupApplyClearValue
-		if !pgRemoving && hasPlanPG {
+		if hasPlanPG {
 			pendingTarget = plan.ParameterGroupID.ValueString()
 		}
 		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, pendingTarget)...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		pgBody := buildParameterGroupBody(plan, pgRemoving)
+		pgBody := buildParameterGroupBody(plan)
 		if settled, ok := r.applyParameterGroupAndWait(ctx, id, pgBody, plan, state, origin, applyTimeout, resp); !ok {
 			if settled != nil {
 				resp.Diagnostics.Append(resp.State.Set(ctx, *settled)...)
@@ -776,12 +796,13 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 			return
 		}
 		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, "")...)
-		if pgRemoving {
+		if !hasPlanPG {
 			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, nil)...)
-		} else if hasPlanPG {
+		} else {
 			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
 		}
-	} else if hasPlanPG && !hasStatePG && !pgChanged {
+	} else if hasPlanPG && !pgChanged && !pgRemoving && !pgRestartNow && !pgPendingRetry {
+		// N6: setting the same id takes ownership with no PATCH so a later removal works.
 		resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
 	}
 
@@ -833,9 +854,9 @@ func parameterGroupPlanActions(plan, state managedDatabaseModel) (hasPlanPG, has
 	return
 }
 
-func buildParameterGroupBody(plan managedDatabaseModel, removing bool) map[string]any {
+func buildParameterGroupBody(plan managedDatabaseModel) map[string]any {
 	body := map[string]any{}
-	if removing {
+	if plan.ParameterGroupID.IsNull() || plan.ParameterGroupID.IsUnknown() || plan.ParameterGroupID.ValueString() == "" {
 		body["parameter_group_id"] = nil
 	} else {
 		body["parameter_group_id"] = plan.ParameterGroupID.ValueString()
@@ -1015,7 +1036,7 @@ func (r *managedDatabaseResource) upgradeEngineVersion(ctx context.Context, id, 
 				"target_version": targetVersion,
 			})
 		} else {
-			return err
+			return &upgradeRequestRefusedError{cause: err}
 		}
 	} else {
 		taskID = res.TaskID
