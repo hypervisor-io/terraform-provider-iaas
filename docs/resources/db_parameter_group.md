@@ -27,7 +27,9 @@ Parameter groups are a billed add-on: if billing is disabled, all operations fai
 # IMPORTANT - only suffix-free parameters are supported via Terraform.
 # Memory-size parameters (innodb_buffer_pool_size, innodb_log_file_size,
 # innodb_redo_log_capacity, max_allowed_packet, tmp_table_size,
-# max_heap_table_size for MySQL/MariaDB; shared_buffers, effective_cache_size,
+# max_heap_table_size for MySQL; innodb_buffer_pool_size,
+# innodb_log_file_size, max_allowed_packet, tmp_table_size,
+# max_heap_table_size for MariaDB; shared_buffers, effective_cache_size,
 # work_mem, maintenance_work_mem, wal_buffers, max_wal_size for PostgreSQL)
 # receive a non-idempotent unit suffix from the server on every write and
 # cannot be managed here - set them via the control panel instead.
@@ -74,7 +76,7 @@ resource "iaas_db_parameter_group" "pg_custom" {
 
 - `engine` (String) Database engine this group targets: "mysql", "mariadb", "postgresql", "valkey" or "redis". Parameter keys are validated against the engine's catalog. Immutable; changing it forces a new resource.
 - `name` (String) Display name for the parameter group. Maximum 255 characters. Updatable in place.
-- `parameters` (Map of String) Map of database configuration parameter names to their string values. Only suffix-free parameters are supported (e.g. `max_connections`, `wait_timeout`, `slow_query_log`). Memory-size parameters whose values receive a server-appended unit suffix (e.g. `innodb_buffer_pool_size`, `innodb_log_file_size`, `innodb_redo_log_capacity`, `max_allowed_packet`, `tmp_table_size`, `max_heap_table_size` for MySQL/MariaDB; `shared_buffers`, `effective_cache_size`, `work_mem`, `maintenance_work_mem`, `wal_buffers`, `max_wal_size` for PostgreSQL) cannot be managed via Terraform reliably - set them via the control panel. Updating this attribute sends the full replacement map; use an empty map (`{}`) to clear all custom parameters.
+- `parameters` (Map of String) Map of database configuration parameter names to their string values. Only suffix-free parameters are supported (e.g. `max_connections`, `wait_timeout`, `slow_query_log`). Memory-size parameters whose values receive a server-appended unit suffix (e.g. `innodb_buffer_pool_size`, `innodb_log_file_size`, `innodb_redo_log_capacity`, `max_allowed_packet`, `tmp_table_size`, `max_heap_table_size` for MySQL; `innodb_buffer_pool_size`, `innodb_log_file_size`, `max_allowed_packet`, `tmp_table_size`, `max_heap_table_size` for MariaDB; `shared_buffers`, `effective_cache_size`, `work_mem`, `maintenance_work_mem`, `wal_buffers`, `max_wal_size` for PostgreSQL) cannot be managed via Terraform reliably - set them via the control panel. Updating this attribute sends the full replacement map; use an empty map (`{}`) to clear all custom parameters.
 
 ### Read-Only
 

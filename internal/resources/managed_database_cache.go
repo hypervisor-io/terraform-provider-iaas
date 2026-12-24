@@ -71,6 +71,37 @@ func loadPersistenceModeOrigin(ctx context.Context, private privateKeyGetter) (p
 	return o, diags
 }
 
+func getPendingParameterGroup(ctx context.Context, private privateKeyGetter) (string, diag.Diagnostics) {
+	if private == nil {
+		return "", nil
+	}
+	raw, diags := private.GetKey(ctx, parameterGroupApplyPendingKey)
+	if diags.HasError() || len(raw) == 0 {
+		return "", diags
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s, diags
+	}
+	return string(raw), diags
+}
+
+func setPendingParameterGroup(ctx context.Context, private privateKeySetter, target string) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if private == nil {
+		return diags
+	}
+	if target == "" {
+		return private.SetKey(ctx, parameterGroupApplyPendingKey, nil)
+	}
+	encoded, err := json.Marshal(target)
+	if err != nil {
+		diags.AddError("Error encoding private state", err.Error())
+		return diags
+	}
+	return private.SetKey(ctx, parameterGroupApplyPendingKey, encoded)
+}
+
 func savePersistenceModeOrigin(ctx context.Context, private privateKeySetter, o persistenceModeOrigin) diag.Diagnostics {
 	var diags diag.Diagnostics
 	if private == nil {
@@ -86,9 +117,13 @@ func savePersistenceModeOrigin(ctx context.Context, private privateKeySetter, o 
 	}
 	if o.unset {
 		diags.Append(private.SetKey(ctx, persistenceModeUnsetKey, []byte("1"))...)
+	} else {
+		diags.Append(private.SetKey(ctx, persistenceModeUnsetKey, nil)...)
 	}
 	if o.imported {
 		diags.Append(private.SetKey(ctx, persistenceModeImportedKey, []byte("1"))...)
+	} else {
+		diags.Append(private.SetKey(ctx, persistenceModeImportedKey, nil)...)
 	}
 	return diags
 }
@@ -147,6 +182,11 @@ func parameterStatusWarning(status types.String) diag.Diagnostics {
 		diags.AddWarning(
 			"Managed database restart pending",
 			"Accepted parameter group changes are waiting for a database restart (parameter_status is \"restart_pending\"). To apply them now, change parameter_group_restart from \"later\" to \"now\" (when it was \"later\"), or use Restart in the panel.",
+		)
+	case "failed":
+		diags.AddWarning(
+			"Parameter group apply failed",
+			"The last parameter group apply failed (parameter_status is \"failed\"); the previous settings remain in place. Check last_error and re-run apply to retry.",
 		)
 	}
 	return diags
@@ -259,19 +299,18 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 		if !cfg.PersistenceMode.IsNull() && !cfg.PersistenceMode.IsUnknown() &&
 			!state.PersistenceMode.IsNull() && !state.PersistenceMode.IsUnknown() &&
 			!cfg.PersistenceMode.Equal(state.PersistenceMode) {
-			hasGroup := !state.ParameterGroupID.IsNull() && !state.ParameterGroupID.IsUnknown() && state.ParameterGroupID.ValueString() != ""
 			switch {
 			case origin.imported:
 				resp.Diagnostics.AddAttributeError(
 					path.Root("persistence_mode"),
 					"Imported cache persistence_mode differs from configuration",
-					fmt.Sprintf("This cache was imported and the server reports persistence_mode %q (see effective_persistence_mode), which differs from configured %q. Automatic replacement is refused to avoid destroying a cache whose server value may come from a parameter group. Omit persistence_mode or set it to %q to adopt the server value, or use -replace to recreate the cache intentionally.", state.PersistenceMode.ValueString(), cfg.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
+					fmt.Sprintf("This cache was imported and the server reports persistence_mode %q (see effective_persistence_mode), which differs from configured %q. Automatic replacement is refused to avoid destroying a cache whose server value may come from a parameter group. Omit persistence_mode or set it to %q to adopt the server value, or use tofu taint iaas_managed_database.<name> (not -replace) to recreate the cache intentionally.", state.PersistenceMode.ValueString(), cfg.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
 				)
-			case origin.unset && hasGroup:
+			case origin.unset:
 				resp.Diagnostics.AddAttributeError(
 					path.Root("persistence_mode"),
 					"Cache persistence_mode differs from server value",
-					fmt.Sprintf("persistence_mode was unset at create and this cache has a parameter group attached; the server reports %q (see effective_persistence_mode). Automatic replacement is refused to avoid destroying the cache. Omit persistence_mode or set it to %q, or use -replace to recreate intentionally.", state.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
+					fmt.Sprintf("persistence_mode was unset at create and the server now reports %q (see effective_persistence_mode), which differs from configured %q. Automatic replacement is refused to avoid destroying the cache. Omit persistence_mode or set it to %q to adopt the server value, or use tofu taint iaas_managed_database.<name> (not -replace) to recreate the cache intentionally.", state.PersistenceMode.ValueString(), cfg.PersistenceMode.ValueString(), state.PersistenceMode.ValueString()),
 				)
 			default:
 				resp.RequiresReplace.Append(path.Root("persistence_mode"))
@@ -280,7 +319,7 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 
 		// 2. Removing a previously configured parameter_group_id returns the database
 		//    to platform settings (visible in plan). Databases that never had a group
-		//    in config are left alone.
+		//    in config are left alone, with a warning so the user knows it stays attached.
 		if cfg.ParameterGroupID.IsNull() &&
 			!state.ParameterGroupID.IsNull() && !state.ParameterGroupID.IsUnknown() && state.ParameterGroupID.ValueString() != "" {
 			managed, mdiags := req.Private.GetKey(ctx, parameterGroupManagedKey)
@@ -288,12 +327,28 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 			if !resp.Diagnostics.HasError() && string(managed) == "1" {
 				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_group_id"), types.StringNull())...)
 				plan.ParameterGroupID = types.StringNull()
+			} else if !resp.Diagnostics.HasError() {
+				resp.Diagnostics.AddWarning(
+					"Parameter group stays attached",
+					fmt.Sprintf("Parameter group %s is attached on the server, but parameter_group_id is omitted and was not set by this provider version. The group stays attached and nothing is changed. To manage it here, set parameter_group_id = %q; to return the database to platform settings, detach it in the panel or via PATCH /database/{id}/parameter-group with parameter_group_id: null.", state.ParameterGroupID.ValueString(), state.ParameterGroupID.ValueString()),
+				)
 			}
 		}
 
-		// 3. Warnings for restarts and pending server-side parameter states.
-		_, _, pgChanged, pgRemoving, pgRestartNow := parameterGroupPlanActions(plan, state)
-		if (pgChanged || pgRemoving || pgRestartNow) && cfg.ParameterGroupRestart.ValueString() == "now" {
+		// 3. Warnings for restarts, unfinished prior parameter-group applies, and pending server states.
+		hasPlanPG, _, pgChanged, pgRemoving, pgRestartNow := parameterGroupPlanActions(plan, state)
+		pendingPG, pdiags := getPendingParameterGroup(ctx, req.Private)
+		resp.Diagnostics.Append(pdiags...)
+		pgPendingRetry := !resp.Diagnostics.HasError() && ((hasPlanPG && pendingPG == plan.ParameterGroupID.ValueString()) ||
+			(plan.ParameterGroupID.IsNull() && pendingPG == parameterGroupApplyClearValue))
+		if pgPendingRetry && !pgChanged && !pgRemoving && !pgRestartNow {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_status"), types.StringUnknown())...)
+			resp.Diagnostics.AddWarning(
+				"Parameter group apply still pending",
+				"A previous apply of this parameter group did not finish. This apply will send PATCH /database/{id}/parameter-group again (set parameter_group_restart = \"now\" if a restart is required).",
+			)
+		}
+		if (pgChanged || pgRemoving || pgRestartNow || pgPendingRetry) && cfg.ParameterGroupRestart.ValueString() == "now" {
 			detail := "parameter_group_restart is \"now\": this apply restarts the database server and cuts active connections if a restart is required."
 			if pgRestartNow {
 				detail = "parameter_group_restart changed from \"later\" to \"now\" while parameter_status is \"restart_pending\": this apply restarts the database server and cuts active connections."
@@ -305,7 +360,7 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 				"Removing parameter_group_id returns the database to platform settings. If that requires a restart, the API refuses with 409 restart_confirmation_required until you set parameter_group_restart = \"now\" or \"later\".",
 			)
 		}
-		if !pgChanged && !pgRemoving && !pgRestartNow {
+		if state.ParameterStatus.ValueString() == "failed" || (!pgChanged && !pgRemoving && !pgRestartNow && !pgPendingRetry) {
 			resp.Diagnostics.Append(parameterStatusWarning(state.ParameterStatus)...)
 		}
 

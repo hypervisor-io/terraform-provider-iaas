@@ -35,10 +35,17 @@ var (
 // that carries a 'suffix' key is listed here.  When that PHP file changes,
 // re-sync the sets below.
 //
-//	mysql / mariadb suffix-bearing keys  (suffix 'M' or 'G'):
+//	mysql suffix-bearing keys  (suffix 'M' or 'G'):
 //	  innodb_buffer_pool_size   → 'M'
 //	  innodb_log_file_size      → 'M'
 //	  innodb_redo_log_capacity  → 'G'
+//	  max_allowed_packet        → 'M'
+//	  tmp_table_size            → 'M'
+//	  max_heap_table_size       → 'M'
+//
+//	mariadb suffix-bearing keys  (suffix 'M'):
+//	  innodb_buffer_pool_size   → 'M'
+//	  innodb_log_file_size      → 'M'
 //	  max_allowed_packet        → 'M'
 //	  tmp_table_size            → 'M'
 //	  max_heap_table_size       → 'M'
@@ -53,8 +60,7 @@ var (
 //
 //	valkey / redis have no suffix-bearing keys.
 //
-// mariadb inherits all mysql params (array_merge in PHP) and adds no new
-// suffix-bearing keys of its own.
+// mariadb uses innodb_log_file_size and does not accept innodb_redo_log_capacity.
 var suffixBearingKeys = map[string]map[string]struct{}{
 	"mysql": {
 		"innodb_buffer_pool_size":  {},
@@ -65,12 +71,11 @@ var suffixBearingKeys = map[string]map[string]struct{}{
 		"max_heap_table_size":      {},
 	},
 	"mariadb": {
-		"innodb_buffer_pool_size":  {},
-		"innodb_log_file_size":     {},
-		"innodb_redo_log_capacity": {},
-		"max_allowed_packet":       {},
-		"tmp_table_size":           {},
-		"max_heap_table_size":      {},
+		"innodb_buffer_pool_size": {},
+		"innodb_log_file_size":    {},
+		"max_allowed_packet":      {},
+		"tmp_table_size":          {},
+		"max_heap_table_size":     {},
 	},
 	"postgresql": {
 		"shared_buffers":       {},
@@ -200,7 +205,9 @@ func (r *dbParameterGroupResource) Schema(_ context.Context, _ resource.SchemaRe
 					"`wait_timeout`, `slow_query_log`). Memory-size parameters whose values " +
 					"receive a server-appended unit suffix (e.g. `innodb_buffer_pool_size`, " +
 					"`innodb_log_file_size`, `innodb_redo_log_capacity`, `max_allowed_packet`, " +
-					"`tmp_table_size`, `max_heap_table_size` for MySQL/MariaDB; " +
+					"`tmp_table_size`, `max_heap_table_size` for MySQL; " +
+					"`innodb_buffer_pool_size`, `innodb_log_file_size`, `max_allowed_packet`, " +
+					"`tmp_table_size`, `max_heap_table_size` for MariaDB; " +
 					"`shared_buffers`, `effective_cache_size`, `work_mem`, " +
 					"`maintenance_work_mem`, `wal_buffers`, `max_wal_size` for PostgreSQL) " +
 					"cannot be managed via Terraform reliably - set them via the control panel. " +

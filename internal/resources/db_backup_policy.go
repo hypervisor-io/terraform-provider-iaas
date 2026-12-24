@@ -287,17 +287,32 @@ func (r *dbBackupPolicyResource) ModifyPlan(ctx context.Context, req resource.Mo
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if plan.PitrEnabled.IsUnknown() || plan.DatabaseIDs.IsUnknown() || plan.ConfirmRestart.IsUnknown() {
+	if plan.DatabaseIDs.IsUnknown() {
 		return
 	}
-	planIDs, diags := stringsFromSet(ctx, plan.DatabaseIDs)
-	resp.Diagnostics.Append(diags...)
+	var rawElems []types.String
+	resp.Diagnostics.Append(plan.DatabaseIDs.ElementsAs(ctx, &rawElems, false)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	hasUnknownElem := false
+	knownPlanIDs := make([]string, 0, len(rawElems))
+	for _, elem := range rawElems {
+		if elem.IsUnknown() {
+			hasUnknownElem = true
+			continue
+		}
+		if elem.IsNull() {
+			continue
+		}
+		knownPlanIDs = append(knownPlanIDs, elem.ValueString())
+	}
 
 	if req.State.Raw.IsNull() {
-		if plan.PitrEnabled.ValueBool() && len(planIDs) > 0 && !plan.ConfirmRestart.ValueBool() {
+		if plan.PitrEnabled.IsUnknown() || plan.ConfirmRestart.IsUnknown() {
+			return
+		}
+		if plan.PitrEnabled.ValueBool() && len(rawElems) > 0 && !plan.ConfirmRestart.ValueBool() {
 			resp.Diagnostics.AddAttributeError(
 				path.Root("confirm_restart"),
 				"Database restart confirmation required",
@@ -312,7 +327,7 @@ func (r *dbBackupPolicyResource) ModifyPlan(ctx context.Context, req resource.Mo
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if plan.ConfirmRestart.ValueBool() {
+	if plan.ConfirmRestart.IsUnknown() || plan.ConfirmRestart.ValueBool() {
 		return
 	}
 	stateIDs, diags := stringsFromSet(ctx, state.DatabaseIDs)
@@ -320,8 +335,9 @@ func (r *dbBackupPolicyResource) ModifyPlan(ctx context.Context, req resource.Mo
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	toAttach, toDetach := ibpDiffIDs(planIDs, stateIDs)
-	if (plan.PitrEnabled.ValueBool() || state.PitrEnabled.ValueBool()) && (len(toAttach) > 0 || len(toDetach) > 0) {
+	toAttach, toDetach := ibpDiffIDs(knownPlanIDs, stateIDs)
+	pitrActive := (!plan.PitrEnabled.IsUnknown() && plan.PitrEnabled.ValueBool()) || state.PitrEnabled.ValueBool()
+	if pitrActive && (hasUnknownElem || len(toAttach) > 0 || len(toDetach) > 0) {
 		resp.Diagnostics.AddAttributeError(
 			path.Root("confirm_restart"),
 			"Database restart confirmation required",

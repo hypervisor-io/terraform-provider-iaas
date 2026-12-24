@@ -30,7 +30,24 @@ import (
 // (~6.1 hours) for the node upgrade step; override with timeouts.update.
 const defaultUpgradeTimeout = 6 * time.Hour
 
-const parameterGroupManagedKey = "parameter_group_managed"
+const (
+	parameterGroupManagedKey      = "parameter_group_managed"
+	parameterGroupApplyPendingKey = "parameter_group_apply_pending"
+	parameterGroupApplyClearValue = "__clear__"
+)
+
+type taskRunningTimeoutError struct {
+	timeout time.Duration
+	cause   error
+}
+
+func (e *taskRunningTimeoutError) Error() string {
+	return fmt.Sprintf("another operation stayed running for %s; nothing was changed: %s", e.timeout, e.cause.Error())
+}
+
+func (e *taskRunningTimeoutError) Unwrap() error {
+	return e.cause
+}
 
 // Interface assertions - iaas_managed_database is an ASYNC resource backed by a
 // REAL instance. It copies the established async-status-poll pattern from
@@ -633,9 +650,10 @@ func (r *managedDatabaseResource) Read(ctx context.Context, req resource.ReadReq
 // "later" to "now" while restart_pending, a password rotation when
 // reset_password changes, and a replica resync when resync_replicas changes.
 func (r *managedDatabaseResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, state managedDatabaseModel
+	var plan, state, cfg managedDatabaseModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -654,6 +672,18 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 
+	// N2: record user-configured persistence_mode on Update as well as Create so
+	// a later server-side parameter-group change never triggers replacement.
+	if !cfg.PersistenceMode.IsNull() && !cfg.PersistenceMode.IsUnknown() && cfg.PersistenceMode.ValueString() != "" {
+		origin.configured = cfg.PersistenceMode.ValueString()
+		origin.unset = false
+		origin.imported = false
+		resp.Diagnostics.Append(savePersistenceModeOrigin(ctx, resp.Private, origin)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	id := state.ID.ValueString()
 
 	// Resize in place when the plan changed, and wait for the outcome.
@@ -666,6 +696,13 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 	}
 
 	hasPlanPG, hasStatePG, pgChanged, pgRemoving, pgRestartNow := parameterGroupPlanActions(plan, state)
+	pendingPG, pdiags := getPendingParameterGroup(ctx, req.Private)
+	resp.Diagnostics.Append(pdiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	pgPendingRetry := (hasPlanPG && pendingPG == plan.ParameterGroupID.ValueString()) ||
+		(plan.ParameterGroupID.IsNull() && pendingPG == parameterGroupApplyClearValue)
 	versionChanging := !plan.EngineVersion.Equal(state.EngineVersion)
 	applyTimeout, diags := plan.Timeouts.Update(ctx, defaultUpdateTimeout)
 	resp.Diagnostics.Append(diags...)
@@ -677,14 +714,16 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 	// first so UpgradeVersionRequest does not refuse on the old group's version.
 	pgDone := false
 	if versionChanging && pgRemoving {
+		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, parameterGroupApplyClearValue)...)
 		pgBody := buildParameterGroupBody(plan, true)
-		if settled, ok := r.applyParameterGroupAndWait(ctx, id, pgBody, plan, origin, applyTimeout, resp); !ok {
+		if settled, ok := r.applyParameterGroupAndWait(ctx, id, pgBody, plan, state, origin, applyTimeout, resp); !ok {
 			if settled != nil {
 				resp.Diagnostics.Append(resp.State.Set(ctx, *settled)...)
 			}
 			return
 		}
 		resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, nil)...)
+		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, "")...)
 		pgDone = true
 	}
 
@@ -698,8 +737,18 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 		upgradePGID := ""
 		if pgChanged && hasPlanPG {
 			upgradePGID = plan.ParameterGroupID.ValueString()
+			// N3: mark the group apply open BEFORE starting the upgrade so any
+			// later failure leaves the next plan showing work to do and resends PATCH.
+			resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, upgradePGID)...)
+			if resp.Diagnostics.HasError() {
+				return
+			}
 		}
 		if err := r.upgradeEngineVersion(ctx, id, state.EngineVersion.ValueString(), plan.EngineVersion.ValueString(), upgradePGID, upgradeTimeout); err != nil {
+			var apiErr *client.APIError
+			if upgradePGID != "" && errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Reason != client.ReasonUpgradeInProgress {
+				resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, "")...)
+			}
 			resp.Diagnostics.Append(diagForUpgradeErr(err))
 			return
 		}
@@ -707,16 +756,26 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 	}
 
 	// Apply or detach a parameter group when parameter_group_id changed, was
-	// removed after being managed in config, or parameter_group_restart moved
-	// from "later" to "now" while parameter_status is "restart_pending".
-	if !pgDone && (pgChanged || pgRemoving || pgRestartNow) {
+	// removed after being managed in config, parameter_group_restart moved from
+	// "later" to "now" while parameter_status is "restart_pending", or a prior
+	// apply stayed open in private state.
+	if !pgDone && (pgChanged || pgRemoving || pgRestartNow || pgPendingRetry) {
+		pendingTarget := parameterGroupApplyClearValue
+		if !pgRemoving && hasPlanPG {
+			pendingTarget = plan.ParameterGroupID.ValueString()
+		}
+		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, pendingTarget)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 		pgBody := buildParameterGroupBody(plan, pgRemoving)
-		if settled, ok := r.applyParameterGroupAndWait(ctx, id, pgBody, plan, origin, applyTimeout, resp); !ok {
+		if settled, ok := r.applyParameterGroupAndWait(ctx, id, pgBody, plan, state, origin, applyTimeout, resp); !ok {
 			if settled != nil {
 				resp.Diagnostics.Append(resp.State.Set(ctx, *settled)...)
 			}
 			return
 		}
+		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, "")...)
 		if pgRemoving {
 			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, nil)...)
 		} else if hasPlanPG {
@@ -797,6 +856,7 @@ func (r *managedDatabaseResource) applyParameterGroupAndWait(
 	id string,
 	pgBody map[string]any,
 	plan managedDatabaseModel,
+	priorState managedDatabaseModel,
 	origin persistenceModeOrigin,
 	timeout time.Duration,
 	resp *resource.UpdateResponse,
@@ -873,8 +933,10 @@ func (r *managedDatabaseResource) applyParameterGroupAndWait(
 		}
 		if lastDB != nil {
 			settled := managedDatabaseStateFromAPI(lastDB, plan, origin)
-			// Keep the server's actual parameter_group_id (including null) on failure.
+			// Keep the server's actual parameter_group_id (including null) and the
+			// prior parameter_group_restart on failure so retry stays visible.
 			settled.ParameterGroupID = parameterGroupIDFromAPI(lastDB, types.StringNull())
+			settled.ParameterGroupRestart = priorState.ParameterGroupRestart
 			resp.Diagnostics.AddError("Error applying managed database parameter group", waitErr.Error())
 			return &settled, false
 		}
@@ -899,7 +961,7 @@ func waitWhileTaskRunning(ctx context.Context, timeout time.Duration, fn func() 
 			return err
 		}
 		if time.Now().Add(interval).After(deadline) {
-			return fmt.Errorf("another operation stayed running for %s; nothing was changed: %w", timeout, err)
+			return &taskRunningTimeoutError{timeout: timeout, cause: err}
 		}
 		timer := time.NewTimer(interval)
 		select {
@@ -1177,6 +1239,13 @@ func diagForUpgradeErr(err error) diag.Diagnostic {
 // diagForParameterGroupErr translates typed parameter-group apply refusals into
 // actionable diagnostics explaining what attribute to set.
 func diagForParameterGroupErr(err error) diag.Diagnostic {
+	var trErr *taskRunningTimeoutError
+	if errors.As(err, &trErr) {
+		return diag.NewErrorDiagnostic(
+			"Timed out waiting for running operation",
+			trErr.Error(),
+		)
+	}
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.Reason {
