@@ -288,6 +288,16 @@ func (c *Client) RetryManagedDatabase(ctx context.Context, id string) error {
 	return c.doVoidOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/retry", nil)
 }
 
+// RetryManagedDatabaseWithOptions invokes POST /database/{id}/retry passing confirm_data_loss unchanged.
+func (c *Client) RetryManagedDatabaseWithOptions(ctx context.Context, id string, confirmDataLoss bool) error {
+	if id == "" {
+		return fmt.Errorf("RetryManagedDatabaseWithOptions: empty id")
+	}
+	return c.doVoidOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/retry", map[string]any{
+		"confirm_data_loss": confirmDataLoss,
+	})
+}
+
 // AcknowledgeManagedDatabaseError clears the database's alert state via POST
 // /database/{id}/acknowledge-error - controller-verified to unconditionally set
 // last_error=null, error_acknowledged=true and return {success:true}; it never

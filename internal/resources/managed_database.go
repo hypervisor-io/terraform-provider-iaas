@@ -1169,6 +1169,9 @@ func (r *managedDatabaseResource) upgradeEngineVersion(ctx context.Context, id, 
 						return status, false, nil
 					}
 					if ver != "" && ver != targetVersion && (status == "active" || status == "") {
+						if lastErr != "" {
+							return status, false, fmt.Errorf("version upgrade ended at version %q instead of %q (task %s): %s", ver, targetVersion, taskID, lastErr)
+						}
 						return status, false, fmt.Errorf("version upgrade ended at version %q instead of %q (task %s)", ver, targetVersion, taskID)
 					}
 				default:
@@ -1208,9 +1211,9 @@ func (r *managedDatabaseResource) upgradeEngineVersion(ctx context.Context, id, 
 			if strings.HasPrefix(lastErr, "[upgrade]") && ver != targetVersion && (sawUpgrading || lastErr != priorLastError) {
 				return status, false, fmt.Errorf("version upgrade failed: %s", lastErr)
 			}
-			if attachedExisting && sawUpgrading && (status == "active" || status == "") && ver == priorVersion {
+			if sawUpgrading && (status == "active" || status == "") && ver == priorVersion && (attachedExisting || lastErr != priorLastError) {
 				if lastErr != "" {
-					return status, false, fmt.Errorf("existing upgrade finished without reaching version %q (still at %q): %s", targetVersion, ver, lastErr)
+					return status, false, fmt.Errorf("version upgrade finished without reaching version %q (still at %q): %s", targetVersion, ver, lastErr)
 				}
 				return status, false, fmt.Errorf("existing upgrade finished without reaching version %q (still at %q)", targetVersion, ver)
 			}

@@ -516,6 +516,78 @@ func TestR10_M3_SecondApplyWaits(t *testing.T) {
 	)
 }
 
+func TestU1_UpgradeSuccessAfterSomePolls(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	polls := 0
+	m.onUpg = func(m *pm, b map[string]any) (int, map[string]any) {
+		m.db["status"] = "upgrading"
+		m.task = map[string]any{"status": "started", "progress": 10, "message": "upgrading"}
+		return 200, map[string]any{"success": true, "task_id": "t-u1"}
+	}
+	m.onGet = func(m *pm) {
+		if !m.posted {
+			return
+		}
+		polls++
+		if polls >= 4 {
+			m.db["status"] = "active"
+			m.db["engine_version"] = "8.4"
+			m.db["last_error"] = nil
+			m.task = map[string]any{"status": "done", "progress": 100, "message": "done"}
+		}
+	}
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", "")},
+		resource.TestStep{
+			Config: m.cfg("8.4", ""),
+			Check:  resource.TestCheckResourceAttr("iaas_managed_database.t", "engine_version", "8.4"),
+		},
+	)
+	if polls < 4 {
+		t.Fatalf("expected at least 4 polls before success, got %d", polls)
+	}
+}
+
+func TestU2_UpgradeWentBackWithLastError(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	polls := 0
+	m.onUpg = func(m *pm, b map[string]any) (int, map[string]any) {
+		m.db["status"] = "upgrading"
+		m.task = map[string]any{"status": "started", "progress": 20, "message": "upgrading"}
+		return 200, map[string]any{"success": true, "task_id": "t-u2"}
+	}
+	m.onGet = func(m *pm) {
+		if !m.posted {
+			return
+		}
+		polls++
+		if polls >= 3 {
+			m.db["status"] = "active"
+			m.db["engine_version"] = "8.0"
+			m.db["last_error"] = "rolled back after precheck failure"
+			m.task = map[string]any{"status": "done", "progress": 100, "message": "finished"}
+		}
+	}
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", "")},
+		resource.TestStep{Config: m.cfg("8.4", ""), ExpectError: re(`rolled back after precheck failure`)},
+	)
+}
+
+func TestU3_UpgradeUnsupportedPath(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onUpg = func(m *pm, b map[string]any) (int, map[string]any) {
+		return 422, map[string]any{"success": false, "reason": "unsupported_upgrade_path", "message": "Cannot upgrade 8.0 to 9.9."}
+	}
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", "")},
+		resource.TestStep{Config: m.cfg("9.9", ""), ExpectError: re(`Cannot upgrade 8\.0 to 9\.9`)},
+	)
+	if len(m.upBody) != 1 {
+		t.Fatalf("expected 1 upgrade attempt for 422 refusal, got %d", len(m.upBody))
+	}
+}
+
 // N7: import mismatch message directs to tofu taint (not -replace).
 func TestR13_B1_Import(t *testing.T) {
 	m := newPM(t, "valkey", "8")
