@@ -23,6 +23,7 @@ type resizeScript struct {
 	already    bool         // the resize is pending before the call
 	steps      []resizeStep // each GET after the PATCH (last one repeats)
 	busy       int          // GETs after the PATCH that report a running task
+	busyAt     int          // additional running task on this one-based GET after the PATCH
 	noTasks    bool         // no task access
 	onRead     func()       // runs after each GET that follows the PATCH
 	patches    int
@@ -52,7 +53,7 @@ func (s *resizeScript) client(t *testing.T) *Client {
 			step, busy := resizeStep{plan: "plan-old"}, false
 			if s.wasPatched || (s.already && s.reads > 0) {
 				step = s.steps[min(s.reads-btoi(s.already), len(s.steps)-1)]
-				busy = s.reads < s.busy
+				busy = s.reads < s.busy || s.reads+1 == s.busyAt
 				s.reads++
 				if s.onRead != nil {
 					defer s.onRead()
@@ -148,6 +149,16 @@ func TestResizeManagedDatabaseAndWaitOnAnOlderPanel(t *testing.T) {
 	var failed *ResizeFailedError
 	if !errors.As(err, &failed) {
 		t.Fatalf("err = %v, want ResizeFailedError", err)
+	}
+}
+
+func TestResizeManagedDatabaseAndWaitOnAnOlderPanelResetsIdleCount(t *testing.T) {
+	s := &resizeScript{old: true, steps: []resizeStep{doneStep}, busyAt: 6}
+	if _, err := s.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if s.reads != 19 {
+		t.Fatalf("reads = %d, want 5 idle, 1 busy, then 13 consecutive idle reads", s.reads)
 	}
 }
 
