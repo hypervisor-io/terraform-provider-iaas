@@ -332,7 +332,9 @@ func TestR06_B1_GroupAway(t *testing.T) {
 		resource.TestStep{Config: c},
 		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_group_id"] = pgA; m.db["persistence_mode"] = "none"; m.Unlock() }, Config: c, PlanOnly: true},
 		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_group_id"] = nil; m.Unlock() }, Config: c, PlanOnly: true},
-		resource.TestStep{Config: m.cfg("8", `persistence_mode = "rdb+aof"`), ConfigPlanChecks: act(plancheck.ResourceActionReplace), PreConfig: func() { m.Lock(); m.gone = false; m.Unlock() }, ExpectError: re(`.`)},
+		resource.TestStep{Config: m.cfg("8", `persistence_mode = "rdb+aof"`), PlanOnly: true, ExpectNonEmptyPlan: true, ConfigPlanChecks: resource.ConfigPlanChecks{
+			PostApplyPostRefresh: []plancheck.PlanCheck{plancheck.ExpectResourceAction(R, plancheck.ResourceActionReplace)},
+		}},
 	)
 }
 
@@ -522,7 +524,7 @@ func TestU1_UpgradeSuccessAfterSomePolls(t *testing.T) {
 	m.onUpg = func(m *pm, b map[string]any) (int, map[string]any) {
 		m.db["status"] = "upgrading"
 		m.task = map[string]any{"status": "started", "progress": 10, "message": "upgrading"}
-		return 200, map[string]any{"success": true, "task_id": "t-u1"}
+		return 200, map[string]any{"success": true, "task_id": "t1"}
 	}
 	m.onGet = func(m *pm) {
 		if !m.posted {
@@ -554,7 +556,7 @@ func TestU2_UpgradeWentBackWithLastError(t *testing.T) {
 	m.onUpg = func(m *pm, b map[string]any) (int, map[string]any) {
 		m.db["status"] = "upgrading"
 		m.task = map[string]any{"status": "started", "progress": 20, "message": "upgrading"}
-		return 200, map[string]any{"success": true, "task_id": "t-u2"}
+		return 200, map[string]any{"success": true, "task_id": "t1"}
 	}
 	m.onGet = func(m *pm) {
 		if !m.posted {
@@ -570,7 +572,7 @@ func TestU2_UpgradeWentBackWithLastError(t *testing.T) {
 	}
 	run(t,
 		resource.TestStep{Config: m.cfg("8.0", "")},
-		resource.TestStep{Config: m.cfg("8.4", ""), ExpectError: re(`rolled back after precheck failure`)},
+		resource.TestStep{Config: m.cfg("8.4", `timeouts { update = "30s" }`), ExpectError: re(`version upgrade ended at version .*rolled back after precheck failure`)},
 	)
 }
 
@@ -755,6 +757,9 @@ func TestS1_ClearRefusedThenClearedInPanel(t *testing.T) {
 		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_group_id"] = nil; strictPG(m); m.pgBody = nil; m.Unlock() }, Config: c},
 		resource.TestStep{Config: c, PlanOnly: true},
 	)
+	if len(m.pgBody) != 0 {
+		t.Fatalf("the finished detach was sent again: %v", m.pgBody)
+	}
 }
 
 func TestS2_ClearTimesOutThenFinishes(t *testing.T) {
@@ -777,6 +782,9 @@ func TestS2_ClearTimesOutThenFinishes(t *testing.T) {
 		}, Config: c},
 		resource.TestStep{Config: c, PlanOnly: true},
 	)
+	if len(m.pgBody) != 0 {
+		t.Fatalf("the finished detach was sent again: %v", m.pgBody)
+	}
 }
 
 func TestS3_ReadRefusedDuringUpgradeKeepsMark(t *testing.T) {
@@ -851,6 +859,9 @@ func TestS5_PanelAppliedItMeanwhile(t *testing.T) {
 		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_status"] = "in_sync"; strictPG(m); m.pgBody = nil; m.Unlock() }, Config: c},
 		resource.TestStep{Config: c, PlanOnly: true},
 	)
+	if len(m.pgBody) != 1 {
+		t.Fatalf("PATCHes after the panel applied it = %v; want the one repeat", m.pgBody)
+	}
 }
 
 func TestS6_UpgradeTimesOut(t *testing.T) {
@@ -883,6 +894,9 @@ func TestS7_ClearPendingWithOtherEdit(t *testing.T) {
 		resource.TestStep{Config: m.cfg("8.0", ""), ExpectError: re(`restart`)},
 		resource.TestStep{PreConfig: func() { m.Lock(); m.db["parameter_group_id"] = nil; strictPG(m); m.pgBody = nil; m.Unlock() }, Config: m.cfg("8.4", "")},
 	)
+	if len(m.pgBody) != 0 {
+		t.Fatalf("the finished detach was sent again: %v", m.pgBody)
+	}
 }
 
 func setMode(m *pm, v string) func() {
