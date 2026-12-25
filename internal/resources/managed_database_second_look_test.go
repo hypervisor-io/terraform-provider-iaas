@@ -1218,6 +1218,83 @@ func TestR07e_RestartLaterToNowDoesNotClaimUnmanagedGroup(t *testing.T) {
 	}
 }
 
+func TestR07f_UnmanagedRestartTimeoutRetryDoesNotClaimGroup(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		m.db["parameter_status"] = "applying"
+		return 200, map[string]any{"success": true}
+	}
+	c := m.cfg("8.0", "parameter_group_restart = \"now\"\n  timeouts { update = \"1s\" }")
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", `parameter_group_restart = "later"`)},
+		resource.TestStep{
+			PreConfig: func() {
+				m.Lock()
+				defer m.Unlock()
+				m.db["parameter_group_id"] = pgA
+				m.db["parameter_status"] = "restart_pending"
+			},
+			Config:      c,
+			ExpectError: re(`Timed out`),
+		},
+		resource.TestStep{
+			PreConfig: func() {
+				m.Lock()
+				defer m.Unlock()
+				m.db["parameter_status"] = "in_sync"
+				m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+					m.db["parameter_group_id"] = b["parameter_group_id"]
+					return 200, map[string]any{"success": true}
+				}
+			},
+			Config: c,
+			Check:  resource.TestCheckResourceAttr(R, "parameter_group_id", pgA),
+		},
+		resource.TestStep{Config: c, PlanOnly: true},
+	)
+	m.Lock()
+	defer m.Unlock()
+	if len(m.pgBody) != 2 || m.pgBody[0]["parameter_group_id"] != pgA || m.pgBody[1]["parameter_group_id"] != pgA {
+		t.Fatalf("PATCHes = %v; want restart and retry without detaching the unmanaged group", m.pgBody)
+	}
+}
+
+func TestR07g_ConfiguredGroupTimeoutThenRemovalDetaches(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		m.db["parameter_group_id"] = b["parameter_group_id"]
+		m.db["parameter_status"] = "applying"
+		return 200, map[string]any{"success": true}
+	}
+	without := m.cfg("8.0", "parameter_group_restart = \"now\"\n  timeouts { update = \"1s\" }")
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", "")},
+		resource.TestStep{
+			Config:      m.cfg("8.0", grp(pgA, "now")+"\n  timeouts { update = \"1s\" }"),
+			ExpectError: re(`Timed out`),
+		},
+		resource.TestStep{
+			PreConfig: func() {
+				m.Lock()
+				defer m.Unlock()
+				m.db["parameter_status"] = "in_sync"
+				m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+					m.db["parameter_group_id"] = b["parameter_group_id"]
+					return 200, map[string]any{"success": true}
+				}
+			},
+			Config: without,
+			Check:  resource.TestCheckNoResourceAttr(R, "parameter_group_id"),
+		},
+		resource.TestStep{Config: without, PlanOnly: true},
+	)
+	m.Lock()
+	defer m.Unlock()
+	if len(m.pgBody) != 2 || m.pgBody[0]["parameter_group_id"] != pgA || m.pgBody[1]["parameter_group_id"] != nil {
+		t.Fatalf("PATCHes = %v; want attach followed by detach after removing the configured group", m.pgBody)
+	}
+}
+
 // Removing a version-pinned parameter_group_id and upgrading engine_version in
 // the same apply must detach the old group before posting /upgrade.
 func TestR08d_RemoveGroupAndUpgradeDetachesFirst(t *testing.T) {

@@ -788,6 +788,9 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 			pendingTarget = plan.ParameterGroupID.ValueString()
 		}
 		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, pendingTarget)...)
+		if hasCfgPG {
+			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
+		}
 		if resp.Diagnostics.HasError() {
 			return
 		}
@@ -801,7 +804,7 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, "")...)
 		if !hasPlanPG {
 			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, nil)...)
-		} else if hasCfgPG || pgPendingRetry {
+		} else if hasCfgPG {
 			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
 		}
 	} else if hasCfgPG && hasPlanPG && !pgChanged && !pgRemoving && !pgRestartNow && !pgPendingRetry {
