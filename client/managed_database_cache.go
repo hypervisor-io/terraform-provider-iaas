@@ -45,6 +45,7 @@ const (
 // Typed refusals of the cache engines.
 const (
 	ReasonCacheNotSupportedOnLocation = "cache_not_supported_on_location"
+	// Kept for callers that import it; no route answers cache_topology_not_supported in 3.5.5.
 	ReasonCacheTopologyNotSupported   = "cache_topology_not_supported"
 	ReasonReplicaNeedsPersistence     = "replica_needs_persistence"
 	ReasonReplicaTLSNotSupported      = "replica_tls_not_supported"
