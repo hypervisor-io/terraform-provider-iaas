@@ -240,6 +240,15 @@ resource "iaas_managed_database" "test" {
 				Config:      cfgForSubnet("sub-pub"),
 				ExpectError: regexp.MustCompile(`A public subnet requires TLS`),
 			},
+			{
+				PreConfig: func() {
+					if n := len(srv.Requests("DELETE", "/database/db-1")); n != 0 {
+						t.Fatalf("deletes = %d before teardown, want 0", n)
+					}
+				},
+				Config:   cfgForSubnet("sub-1"),
+				PlanOnly: true,
+			},
 		},
 	})
 	if got := len(srv.Requests("DELETE", "/database/db-1")); got != 1 {
