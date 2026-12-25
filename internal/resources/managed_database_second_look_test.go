@@ -1295,6 +1295,108 @@ func TestR07g_ConfiguredGroupTimeoutThenRemovalDetaches(t *testing.T) {
 	}
 }
 
+// pgRefused answers a parameter group change that needs a restart nobody allowed.
+func pgRefused(m *pm, b map[string]any) (int, map[string]any) {
+	return 409, map[string]any{"success": false, "reason": "restart_confirmation_required", "message": "This change needs a restart."}
+}
+
+// panelSets changes the server record and the PATCH answer between two steps.
+func panelSets(m *pm, group any, onPG func(m *pm, b map[string]any) (int, map[string]any)) func() {
+	return func() {
+		m.Lock()
+		defer m.Unlock()
+		m.db["parameter_group_id"] = group
+		m.onPG = onPG
+	}
+}
+
+func TestR07h_RefusedGroupThenRemovalKeepsPanelGroup(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	c := m.cfg("8.0", "")
+	run(t,
+		resource.TestStep{Config: c},
+		resource.TestStep{PreConfig: panelSets(m, pgB, pgRefused), Config: m.cfg("8.0", grp(pgA, "")), ExpectError: re(`restart`)},
+		resource.TestStep{Config: c, PlanOnly: true},
+		resource.TestStep{PreConfig: panelSets(m, pgB, nil), Config: c, Check: resource.TestCheckResourceAttr(R, "parameter_group_id", pgB)},
+	)
+	m.Lock()
+	defer m.Unlock()
+	if m.db["parameter_group_id"] != pgB || len(m.pgBody) != 1 {
+		t.Fatalf("group = %v, PATCHes = %v; want the panel group kept and only the refused PATCH", m.db["parameter_group_id"], m.pgBody)
+	}
+}
+
+func TestR07i_RefusedFirstGroupThenPanelAttachIsKept(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onPG = pgRefused
+	c := m.cfg("8.0", "")
+	run(t,
+		resource.TestStep{Config: c},
+		resource.TestStep{Config: m.cfg("8.0", grp(pgA, "")), ExpectError: re(`restart`)},
+		resource.TestStep{Config: c, PlanOnly: true},
+		resource.TestStep{PreConfig: panelSets(m, pgB, nil), Config: c, PlanOnly: true},
+	)
+}
+
+func TestR07j_FailedGroupRevertedThenRemovalKeepsPanelGroup(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	failing(m, pgB)
+	c := m.cfg("8.0", "")
+	run(t,
+		resource.TestStep{Config: c},
+		resource.TestStep{
+			PreConfig: func() {
+				m.Lock()
+				defer m.Unlock()
+				m.db["parameter_group_id"] = pgB
+			},
+			Config:      m.cfg("8.0", grp(pgA, "now")),
+			ExpectError: re(`previous settings remain`),
+		},
+		resource.TestStep{Config: c, PlanOnly: true},
+	)
+}
+
+func TestR07k_UpgradeTimeoutThenRemovalDetaches(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onUpg = func(m *pm, b map[string]any) (int, map[string]any) {
+		m.db["parameter_group_id"] = b["parameter_group_id"]
+		return 200, map[string]any{"success": true, "task_id": "t1"}
+	}
+	without := m.cfg("8.4", `parameter_group_restart = "now"`)
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", "")},
+		resource.TestStep{
+			Config:      m.cfg("8.4", grp(pgA, "now")+"\n  timeouts { update = \"1s\" }"),
+			ExpectError: re(`continues running`),
+		},
+		resource.TestStep{
+			PreConfig: func() {
+				m.Lock()
+				defer m.Unlock()
+				m.db["engine_version"] = "8.4"
+			},
+			Config: without,
+			Check:  resource.TestCheckNoResourceAttr(R, "parameter_group_id"),
+		},
+		resource.TestStep{Config: without, PlanOnly: true},
+	)
+	m.Lock()
+	defer m.Unlock()
+	if len(m.pgBody) != 1 || m.pgBody[0]["parameter_group_id"] != nil {
+		t.Fatalf("PATCHes = %v; want the one detach of the group set by the upgrade", m.pgBody)
+	}
+}
+
+func TestR07l_RefusedChangeOfOwnedGroupThenRemovalDetaches(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", grp(pgB, "now"))},
+		resource.TestStep{PreConfig: panelSets(m, pgB, pgRefused), Config: m.cfg("8.0", grp(pgA, "")), ExpectError: re(`restart`)},
+		resource.TestStep{PreConfig: panelSets(m, pgB, nil), Config: m.cfg("8.0", ""), Check: resource.TestCheckNoResourceAttr(R, "parameter_group_id")},
+	)
+}
+
 // Removing a version-pinned parameter_group_id and upgrading engine_version in
 // the same apply must detach the old group before posting /upgrade.
 func TestR08d_RemoveGroupAndUpgradeDetachesFirst(t *testing.T) {

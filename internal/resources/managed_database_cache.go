@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -102,6 +103,18 @@ func setPendingParameterGroup(ctx context.Context, private privateKeySetter, tar
 		return diags
 	}
 	return private.SetKey(ctx, parameterGroupApplyPendingKey, encoded)
+}
+
+// markParameterGroupConfigured records the configured group before its apply is
+// proven. The mark counts only while that very group is attached; an ownership
+// mark that is already there is kept.
+func markParameterGroupConfigured(ctx context.Context, prior privateKeyGetter, private privateKeySetter, id string) diag.Diagnostics {
+	managed, diags := prior.GetKey(ctx, parameterGroupManagedKey)
+	if diags.HasError() || string(managed) == "1" {
+		return diags
+	}
+	diags.Append(private.SetKey(ctx, parameterGroupManagedKey, []byte(strconv.Quote(id)))...)
+	return diags
 }
 
 func savePersistenceModeOrigin(ctx context.Context, private privateKeySetter, o persistenceModeOrigin) diag.Diagnostics {
@@ -334,7 +347,7 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 		resp.Diagnostics.Append(mdiags...)
 		if cfg.ParameterGroupID.IsNull() &&
 			!state.ParameterGroupID.IsNull() && !state.ParameterGroupID.IsUnknown() && state.ParameterGroupID.ValueString() != "" {
-			if !resp.Diagnostics.HasError() && string(managed) == "1" {
+			if !resp.Diagnostics.HasError() && (string(managed) == "1" || string(managed) == strconv.Quote(state.ParameterGroupID.ValueString())) {
 				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_group_id"), types.StringNull())...)
 				resp.Diagnostics.Append(markServerValuesUnknown(ctx, &resp.Plan)...)
 				plan.ParameterGroupID = types.StringNull()

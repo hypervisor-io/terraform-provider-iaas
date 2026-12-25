@@ -761,6 +761,9 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 			// N3: mark the group apply open BEFORE starting the upgrade so any
 			// later failure leaves the next plan showing work to do and resends PATCH.
 			resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, upgradePGID)...)
+			if hasCfgPG {
+				resp.Diagnostics.Append(markParameterGroupConfigured(ctx, req.Private, resp.Private, upgradePGID)...)
+			}
 			if resp.Diagnostics.HasError() {
 				return
 			}
@@ -789,7 +792,7 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 		}
 		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, pendingTarget)...)
 		if hasCfgPG {
-			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
+			resp.Diagnostics.Append(markParameterGroupConfigured(ctx, req.Private, resp.Private, pendingTarget)...)
 		}
 		if resp.Diagnostics.HasError() {
 			return
