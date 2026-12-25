@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -324,7 +325,9 @@ func (r *dbReplicaResource) Update(ctx context.Context, req resource.UpdateReque
 	resp.Diagnostics.Append(resp.State.Set(ctx, dbReplicaStateFromAPI(obj, plan))...)
 }
 
-// Delete removes the replica (its own DB row) and polls SHOW until 404.
+// Delete removes the replica (its own DB row), repeating temporary 409
+// refusals within the delete timeout and polling SHOW until 404 once accepted.
+// A 404 on a repeat means the replica is already gone.
 func (r *dbReplicaResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state dbReplicaModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -339,14 +342,23 @@ func (r *dbReplicaResource) Delete(ctx context.Context, req resource.DeleteReque
 	}
 
 	id := state.ID.ValueString()
-	if err := r.client.DeleteManagedDatabase(ctx, id); err != nil {
+	alreadyGone, pollTimeout, err := deleteDatabaseWithRetry(ctx, deleteTimeout, func() error {
+		return r.client.DeleteManagedDatabase(ctx, id)
+	})
+	if err != nil {
 		resp.Diagnostics.Append(diagFromErr("Error deleting database replica", err))
 		return
+	}
+	if alreadyGone {
+		return
+	}
+	if pollTimeout <= 0 {
+		pollTimeout = time.Nanosecond
 	}
 
 	waitErr := waiter.WaitFor(ctx, waiter.Options{
 		Interval: pollInterval(),
-		Timeout:  deleteTimeout,
+		Timeout:  pollTimeout,
 		Refresh: func() (string, bool, error) {
 			_, err := r.client.GetManagedDatabase(ctx, id)
 			if err != nil {

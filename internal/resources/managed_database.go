@@ -1294,12 +1294,14 @@ func diagForParameterGroupErr(err error) diag.Diagnostic {
 	return diagFromErr("Error applying managed database parameter group", err)
 }
 
-// Delete removes the managed database. DELETE flips status→"destroying", bills the
-// final hours, destroys the backing instance (releasing its public IP), and
-// soft-deletes the row, so a subsequent SHOW 404s. We poll GetManagedDatabase
-// until it reports 404 (IsNotFound) as the convergence signal. A failure (e.g. a
-// primary that still has replicas) surfaces as success:false from
-// DeleteManagedDatabase.
+// Delete removes the managed database. DELETE flips status->"destroying", bills
+// the final hours, destroys the backing instance (releasing its public IP), and
+// soft-deletes the row, so a subsequent SHOW 404s. Temporary 409 refusals
+// (public_ip_operation_in_flight and database_delete_refused) are repeated
+// within the delete timeout; a 404 on a repeat means the database is already
+// gone. After a 200 acceptance, we poll GetManagedDatabase until it reports 404
+// (IsNotFound) as the convergence signal. Any other refusal (e.g. a primary
+// that still has replicas) fails immediately.
 func (r *managedDatabaseResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state managedDatabaseModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -1314,14 +1316,25 @@ func (r *managedDatabaseResource) Delete(ctx context.Context, req resource.Delet
 	}
 
 	id := state.ID.ValueString()
-	if _, err := r.client.DeleteManagedDatabaseWithBackups(ctx, id, state.DeleteBackups.ValueBool()); err != nil {
+	deleteBackups := state.DeleteBackups.ValueBool()
+	alreadyGone, pollTimeout, err := deleteDatabaseWithRetry(ctx, deleteTimeout, func() error {
+		_, err := r.client.DeleteManagedDatabaseWithBackups(ctx, id, deleteBackups)
+		return err
+	})
+	if err != nil {
 		resp.Diagnostics.Append(diagFromErr("Error deleting managed database", err))
 		return
+	}
+	if alreadyGone {
+		return
+	}
+	if pollTimeout <= 0 {
+		pollTimeout = time.Nanosecond
 	}
 
 	waitErr := waiter.WaitFor(ctx, waiter.Options{
 		Interval: pollInterval(),
-		Timeout:  deleteTimeout,
+		Timeout:  pollTimeout,
 		Refresh: func() (string, bool, error) {
 			_, err := r.client.GetManagedDatabase(ctx, id)
 			if err != nil {

@@ -73,6 +73,10 @@ const (
 	// ReasonPublicIPOperationInFlight: an instance delete refused while a public
 	// address change is on its way to the host (Retry-After 120); it clears by itself.
 	ReasonPublicIPOperationInFlight = "public_ip_operation_in_flight"
+	// ReasonDatabaseDeleteRefused: a managed database delete refused temporarily
+	// while the backing host or instance cannot yet accept the delete; repeat
+	// with exponential backoff within the delete timeout.
+	ReasonDatabaseDeleteRefused = "database_delete_refused"
 )
 
 // Client is the HTTP transport for the IaaS REST API.
