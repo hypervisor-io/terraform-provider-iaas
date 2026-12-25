@@ -1098,3 +1098,137 @@ resource "iaas_db_parameter_group" "g" {
 		t.Fatalf("patches = %d; want 1", patches)
 	}
 }
+
+// detachChangesEverything is a detach (or a repeated apply) after which the panel
+// reports another value for every attribute it can change on its own.
+func detachChangesEverything(group any, status any) func(*syncMock, map[string]json.RawMessage, map[string]any) (int, map[string]any) {
+	return func(m *syncMock, _ map[string]json.RawMessage, _ map[string]any) (int, map[string]any) {
+		m.db["parameter_group_id"] = group
+		m.db["parameter_status"] = status
+		m.db["persistence_mode"] = "rdb"
+		m.db["last_error"] = nil
+		m.db["error_acknowledged"] = true
+		m.db["status"] = "active"
+		m.db["role"] = "primary"
+		m.db["instance"] = map[string]any{"pending_restart": true}
+		return 200, map[string]any{"success": true}
+	}
+}
+
+// unsettle gives the server other values than the ones a detach ends with.
+func unsettle(m *syncMock) {
+	m.db["parameter_status"] = "in_sync"
+	m.db["persistence_mode"] = "none"
+	m.db["last_error"] = "an older failure"
+	m.db["error_acknowledged"] = false
+	m.db["status"] = "error"
+	m.db["role"] = "standalone"
+	m.db["instance"] = map[string]any{"pending_restart": false}
+}
+
+// Removing only the parameter_group_id line changes nothing else in the
+// configuration, so the plan must still leave room for what the detach changes.
+func TestUnitManagedDatabase_removeOnlyTheParameterGroupLine(t *testing.T) {
+	for _, tc := range []struct {
+		name, restart string
+		after         any
+	}{
+		{"detached", "", nil},
+		{"saved for the next restart", `parameter_group_restart = "later"`, "restart_pending"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newSyncMock(t, "mysql", "8.0")
+			with := m.cfg("8.0", fmt.Sprintf("parameter_group_id = %q\n  %s", syncPGA, tc.restart))
+			without := m.cfg("8.0", tc.restart)
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: acctest.Factories,
+				Steps: []resource.TestStep{
+					{PreConfig: func() { m.Lock(); m.db["parameter_status"] = "in_sync"; m.Unlock() }, Config: with},
+					{
+						PreConfig: func() {
+							m.Lock()
+							m.onPG = func(m *syncMock, _ map[string]json.RawMessage, _ map[string]any) (int, map[string]any) {
+								m.db["parameter_group_id"] = nil
+								m.db["parameter_status"] = tc.after
+								return 200, map[string]any{"success": true}
+							}
+							m.Unlock()
+						},
+						Config: without,
+						Check:  resource.TestCheckNoResourceAttr("iaas_managed_database.t", "parameter_group_id"),
+					},
+					{Config: without, PlanOnly: true},
+				},
+			})
+			if len(m.pgBody) != 1 {
+				t.Fatalf("PATCHes = %v; want one detach", m.pgBody)
+			}
+		})
+	}
+}
+
+// The same for a cache, with every attribute the panel can change on its own.
+func TestUnitManagedDatabase_removeOnlyTheParameterGroupOfACache(t *testing.T) {
+	m := newSyncMock(t, "valkey", "8")
+	with := m.cfg("8", fmt.Sprintf("persistence_mode = \"rdb\"\n  parameter_group_id = %q", syncPGA))
+	without := m.cfg("8", `persistence_mode = "rdb"`)
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{PreConfig: func() { m.Lock(); unsettle(m); m.db["status"] = "active"; m.Unlock() }, Config: with},
+			{
+				PreConfig: func() {
+					m.Lock()
+					unsettle(m)
+					m.onPG = detachChangesEverything(nil, nil)
+					m.Unlock()
+				},
+				Config: without,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("iaas_managed_database.t", "parameter_status"),
+					resource.TestCheckResourceAttr("iaas_managed_database.t", "effective_persistence_mode", "rdb"),
+					resource.TestCheckResourceAttr("iaas_managed_database.t", "restart_required", "true"),
+				),
+			},
+			{Config: without, PlanOnly: true},
+		},
+	})
+}
+
+// A group apply that is only repeated (the configuration and the refreshed state
+// already agree) can change the same attributes.
+func TestUnitManagedDatabase_repeatedParameterGroupApplyCanChangeServerValues(t *testing.T) {
+	m := newSyncMock(t, "valkey", "8")
+	a := m.cfg("8", fmt.Sprintf("persistence_mode = \"rdb\"\n  parameter_group_id = %q", syncPGA))
+	b := m.cfg("8", fmt.Sprintf("persistence_mode = \"rdb\"\n  parameter_group_id = %q", syncPGB))
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{Config: a},
+			{
+				PreConfig: func() {
+					m.Lock()
+					m.onPG = func(*syncMock, map[string]json.RawMessage, map[string]any) (int, map[string]any) {
+						return 409, map[string]any{"success": false, "reason": "restart_confirmation_required", "message": "m"}
+					}
+					m.Unlock()
+				},
+				Config:      b,
+				ExpectError: regexp.MustCompile(`restart`),
+			},
+			{
+				PreConfig: func() {
+					m.Lock()
+					unsettle(m)
+					m.db["parameter_group_id"] = syncPGB
+					m.db["parameter_status"] = "changes_waiting"
+					m.onPG = detachChangesEverything(syncPGB, "in_sync")
+					m.Unlock()
+				},
+				Config: b,
+				Check:  resource.TestCheckResourceAttr("iaas_managed_database.t", "parameter_status", "in_sync"),
+			},
+			{Config: b, PlanOnly: true},
+		},
+	})
+}

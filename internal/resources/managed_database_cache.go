@@ -7,6 +7,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -14,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/hypervisor-io/terraform-provider-iaas/client"
@@ -334,6 +336,7 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 			!state.ParameterGroupID.IsNull() && !state.ParameterGroupID.IsUnknown() && state.ParameterGroupID.ValueString() != "" {
 			if !resp.Diagnostics.HasError() && string(managed) == "1" {
 				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_group_id"), types.StringNull())...)
+				resp.Diagnostics.Append(markServerValuesUnknown(ctx, &resp.Plan)...)
 				plan.ParameterGroupID = types.StringNull()
 			} else if !resp.Diagnostics.HasError() {
 				resp.Diagnostics.AddWarning(
@@ -351,7 +354,7 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 		pgPendingRetry := !resp.Diagnostics.HasError() && !clearAlreadyDone && ((hasPlanPG && pendingPG == plan.ParameterGroupID.ValueString()) ||
 			(plan.ParameterGroupID.IsNull() && pendingPG == parameterGroupApplyClearValue))
 		if pgPendingRetry && !pgChanged && !pgRemoving && !pgRestartNow {
-			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("parameter_status"), types.StringUnknown())...)
+			resp.Diagnostics.Append(markServerValuesUnknown(ctx, &resp.Plan)...)
 			resp.Diagnostics.AddWarning(
 				"Parameter group apply still pending",
 				"A previous apply of this parameter group did not finish. This apply will send PATCH /database/{id}/parameter-group again (set parameter_group_restart = \"now\" if a restart is required).",
@@ -387,6 +390,26 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 		return
 	}
 	resp.Diagnostics.Append(r.checkPublicSubnetTLS(ctx, cfg.Engine, cfg.TLSMode, cfg.VPCID, cfg.VPCSubnetID)...)
+}
+
+// markServerValuesUnknown plans as unknown every attribute the panel may change
+// while it applies or detaches a parameter group. The framework does that only
+// when the configuration differs from the state, which it does not when the
+// parameter_group_id line is the only one removed or an apply is only repeated.
+func markServerValuesUnknown(ctx context.Context, plan *tfsdk.Plan) diag.Diagnostics {
+	var diags diag.Diagnostics
+	for name, unknown := range map[string]attr.Value{
+		"parameter_status":           types.StringUnknown(),
+		"effective_persistence_mode": types.StringUnknown(),
+		"restart_required":           types.BoolUnknown(),
+		"status":                     types.StringUnknown(),
+		"role":                       types.StringUnknown(),
+		"last_error":                 types.StringUnknown(),
+		"error_acknowledged":         types.BoolUnknown(),
+	} {
+		diags.Append(plan.SetAttribute(ctx, path.Root(name), unknown)...)
+	}
+	return diags
 }
 
 func (r *managedDatabaseResource) checkPublicSubnetTLS(ctx context.Context, engine, tlsMode, vpcID, subnetID types.String) diag.Diagnostics {
