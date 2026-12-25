@@ -23,6 +23,7 @@ type resizeScript struct {
 	steps      []resizeStep // each GET after the PATCH (last one repeats)
 	busy       int          // GETs after the PATCH that report a running task
 	noTasks    bool         // no task access
+	onRead     func()       // runs after each GET that follows the PATCH
 	patches    int
 	reads      int
 	wasPatched bool
@@ -52,6 +53,9 @@ func (s *resizeScript) client(t *testing.T) *Client {
 				step = s.steps[min(s.reads-btoi(s.already), len(s.steps)-1)]
 				busy = s.reads < s.busy
 				s.reads++
+				if s.onRead != nil {
+					defer s.onRead()
+				}
 			} else if s.already {
 				step = resizeStep{"plan-new", true}
 				s.reads++
@@ -171,13 +175,15 @@ func TestResizeManagedDatabaseAndWaitDoesNotRetryOtherRefusals(t *testing.T) {
 }
 
 func TestResizeManagedDatabaseAndWaitReportsAnUnknownOutcome(t *testing.T) {
-	s := &resizeScript{steps: []resizeStep{pendingStep}}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	// The caller gives up once the resize is accepted and seen pending. A clock
+	// cannot say when that is on a loaded machine, so the mock does.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	s := &resizeScript{steps: []resizeStep{pendingStep}, onRead: cancel}
 	_, err := s.client(t).ResizeManagedDatabaseAndWait(ctx, "db-1", "plan-new", time.Millisecond)
 	var unknown *ResizeUnconfirmedError
-	if !errors.As(err, &unknown) {
-		t.Fatalf("err = %v, want ResizeUnconfirmedError", err)
+	if !errors.As(err, &unknown) || !errors.Is(unknown.Cause, context.Canceled) || s.patches != 1 {
+		t.Fatalf("err = %v, patches = %d, want ResizeUnconfirmedError after one PATCH", err, s.patches)
 	}
 }
 
