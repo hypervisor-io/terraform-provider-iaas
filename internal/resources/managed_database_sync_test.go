@@ -1306,3 +1306,120 @@ func TestUnitManagedDatabase_repeatedParameterGroupApplyCanChangeServerValues(t 
 		},
 	})
 }
+
+// groupWritesMode is a panel that writes the persistence mode a parameter group
+// carries into the cache's own persistence_mode when it applies that group.
+func groupWritesMode(mode string) func(*syncMock, map[string]json.RawMessage, map[string]any) (int, map[string]any) {
+	return func(m *syncMock, _ map[string]json.RawMessage, b map[string]any) (int, map[string]any) {
+		m.db["parameter_group_id"] = b["parameter_group_id"]
+		m.db["parameter_status"] = "in_sync"
+		m.db["persistence_mode"] = mode
+		return 200, map[string]any{"success": true, "restart_pending": false}
+	}
+}
+
+// followsMode is a PlanOnly-checked state in which a cache left without
+// persistence_mode in configuration shows the mode the panel now holds.
+func followsMode(mode string) resource.TestCheckFunc {
+	return resource.ComposeAggregateTestCheckFunc(
+		resource.TestCheckResourceAttr("iaas_managed_database.t", "persistence_mode", mode),
+		resource.TestCheckResourceAttr("iaas_managed_database.t", "effective_persistence_mode", mode),
+	)
+}
+
+// A cache created without persistence_mode follows the panel, so attaching a
+// group that carries another mode must not end in an inconsistent result.
+func TestUnitManagedDatabase_attachedGroupChangesTheModeOfACache(t *testing.T) {
+	for name, group := range map[string]string{
+		"id in configuration":        fmt.Sprintf("parameter_group_id = %q", syncPGA),
+		"id known only during apply": "parameter_group_id = terraform_data.g.output",
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newSyncMock(t, "valkey", "8")
+			m.db["persistence_mode"] = "rdb"
+			m.onPG = groupWritesMode("rdb+aof")
+			with := m.cfg("8", group)
+			if name == "id known only during apply" {
+				with += fmt.Sprintf("\nresource \"terraform_data\" \"g\" {\n  input = %q\n}", syncPGA)
+			}
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: acctest.Factories,
+				Steps: []resource.TestStep{
+					{Config: m.cfg("8", ""), Check: followsMode("rdb")},
+					{Config: with, Check: followsMode("rdb+aof")},
+					{Config: with, PlanOnly: true},
+				},
+			})
+		})
+	}
+}
+
+// The same when an apply that was refused is only repeated.
+func TestUnitManagedDatabase_repeatedGroupApplyChangesTheModeOfACache(t *testing.T) {
+	m := newSyncMock(t, "valkey", "8")
+	m.db["persistence_mode"] = "rdb"
+	a := m.cfg("8", fmt.Sprintf("parameter_group_id = %q", syncPGA))
+	b := m.cfg("8", fmt.Sprintf("parameter_group_id = %q", syncPGB))
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{Config: a},
+			{
+				PreConfig: func() {
+					m.Lock()
+					m.onPG = func(*syncMock, map[string]json.RawMessage, map[string]any) (int, map[string]any) {
+						return 409, map[string]any{"success": false, "reason": "restart_confirmation_required", "message": "m"}
+					}
+					m.Unlock()
+				},
+				Config:      b,
+				ExpectError: regexp.MustCompile(`restart`),
+			},
+			{
+				PreConfig: func() {
+					m.Lock()
+					m.db["parameter_group_id"] = syncPGB
+					m.onPG = groupWritesMode("rdb+aof")
+					m.Unlock()
+				},
+				Config: b,
+				Check:  followsMode("rdb+aof"),
+			},
+			{Config: b, PlanOnly: true},
+		},
+	})
+}
+
+// With "later" the panel keeps the mode until the restart, which the move to
+// "now" sends.
+func TestUnitManagedDatabase_laterThenNowChangesTheModeOfACache(t *testing.T) {
+	m := newSyncMock(t, "valkey", "8")
+	m.db["persistence_mode"] = "rdb"
+	later := m.cfg("8", fmt.Sprintf("parameter_group_id = %q\n  parameter_group_restart = \"later\"", syncPGA))
+	now := m.cfg("8", fmt.Sprintf("parameter_group_id = %q\n  parameter_group_restart = \"now\"", syncPGA))
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{Config: m.cfg("8", "")},
+			{
+				PreConfig: func() {
+					m.Lock()
+					m.onPG = func(m *syncMock, _ map[string]json.RawMessage, b map[string]any) (int, map[string]any) {
+						m.db["parameter_group_id"] = b["parameter_group_id"]
+						m.db["parameter_status"] = "restart_pending"
+						return 200, map[string]any{"success": true, "restart_pending": true}
+					}
+					m.Unlock()
+				},
+				Config: later,
+				Check:  followsMode("rdb"),
+			},
+			{
+				PreConfig: func() { m.Lock(); m.onPG = groupWritesMode("rdb+aof"); m.Unlock() },
+				Config:    now,
+				Check:     followsMode("rdb+aof"),
+			},
+			{Config: now, PlanOnly: true},
+		},
+	})
+}

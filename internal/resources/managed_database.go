@@ -673,7 +673,8 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 	matchesEffective := !plan.PersistenceMode.IsNull() && !plan.PersistenceMode.IsUnknown() &&
 		!state.EffectivePersistenceMode.IsNull() && !state.EffectivePersistenceMode.IsUnknown() &&
 		plan.PersistenceMode.Equal(state.EffectivePersistenceMode)
-	if !plan.PersistenceMode.Equal(state.PersistenceMode) && !matchesEffective {
+	// Unknown means ModifyPlan left the value to the server, not that it changes.
+	if !plan.PersistenceMode.IsUnknown() && !plan.PersistenceMode.Equal(state.PersistenceMode) && !matchesEffective {
 		resp.Diagnostics.AddAttributeError(
 			path.Root("persistence_mode"),
 			"persistence_mode cannot be changed in place",

@@ -360,6 +360,12 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 				"A previous apply of this parameter group did not finish. This apply will send PATCH /database/{id}/parameter-group again (set parameter_group_restart = \"now\" if a restart is required).",
 			)
 		}
+		// A cache left without persistence_mode follows the server, and applying a
+		// parameter group writes the group's mode into it. A detach does not.
+		if (pgChanged || pgRestartNow || pgPendingRetry || cfg.ParameterGroupID.IsUnknown()) &&
+			cfg.PersistenceMode.IsNull() && origin.configured == "" && client.IsCacheEngine(state.Engine.ValueString()) {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("persistence_mode"), types.StringUnknown())...)
+		}
 		if (pgChanged || pgRemoving || pgRestartNow || pgPendingRetry) && cfg.ParameterGroupRestart.ValueString() == "now" {
 			detail := "parameter_group_restart is \"now\": this apply restarts the database server and cuts active connections if a restart is required."
 			if pgRestartNow {
@@ -396,6 +402,7 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 // while it applies or detaches a parameter group. The framework does that only
 // when the configuration differs from the state, which it does not when the
 // parameter_group_id line is the only one removed or an apply is only repeated.
+// persistence_mode depends on the configuration and is handled by ModifyPlan.
 func markServerValuesUnknown(ctx context.Context, plan *tfsdk.Plan) diag.Diagnostics {
 	var diags diag.Diagnostics
 	for name, unknown := range map[string]attr.Value{
