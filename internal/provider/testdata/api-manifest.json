@@ -1005,7 +1005,7 @@
       "method": "DELETE",
       "path": "/api/v1/database/{api_managed_database}",
       "surface": "admin",
-      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). New optional body field delete_backups (boolean, default false): also delete the database's backups (objects, point-in-time archive, records) once the VM is gone. The answer then carries backups:{deleted:boolean, remaining:integer, reason?:backup_storage_refused|backup_in_progress|backup_in_use_by_restore|backup_destination_unavailable|archive_prefix_shared|backup_purge_queued}; a refusing backup destination never fails the delete, retention finishes the removal. Without it the backups are kept and listed under /api/deleted-database-backups. The database status after a finished delete is the terminal value deleted (it stayed destroying before).",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). New optional body field delete_backups (boolean, default false): also delete the database's backups (objects, point-in-time archive, records) once the VM is gone. The answer then carries backups:{deleted:boolean, remaining:integer, reason?:backup_storage_refused|backup_in_progress|backup_in_use_by_restore|backup_destination_unavailable|archive_prefix_shared|backup_purge_queued}; a refusing backup destination never fails the delete, retention finishes the removal. Without it the backups are kept and listed under /api/deleted-database-backups. The database status after a finished delete is the terminal value deleted (it stayed destroying before). 409 (success:false, reason, message) when the delete of the database server is refused: public_ip_operation_in_flight (with Retry-After) while a public address change is being applied, else database_delete_refused; the database is kept unchanged, nothing is billed, and DELETE can be sent again.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -1466,7 +1466,7 @@
         "status": "excluded",
         "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "DB-UPGRADE (3.5.5). The upgrade is asynchronous: 200 carries task_id; a backup is taken first, the database status is then upgrading and engine_version changes only when the upgrade succeeded (poll the database or the task; a failure leaves engine_version unchanged with last_error). Refusals: 409 database_not_active, database_busy, upgrade_in_progress, upgrade_replica_not_supported, upgrade_has_replicas, database_not_ready, node_upgrade_required, pre_upgrade_backup_failed, and the backup endpoint's refusals (without a backup policy the backup is a dump on the database server); 422 under target_version with reason invalid_target_version or unsupported_upgrade_path (offered: MySQL 8.4 to 9.7; MariaDB only when the platform provides the target version for the same operating system release, with available versions listed on the database page; PostgreSQL 15 to 17 or 18 and 17 to 18). 409 node_upgrade_required (managed cache only): the host needs an update first; nothing is changed. Parameter groups section (DB-GROUPS): 422 validation error under target_version while the database uses a group made for another version than the target; nothing starts."
+      "contract_notes": "DB-UPGRADE (3.5.5). The upgrade is asynchronous: 200 carries task_id; a backup is taken first, the database status is then upgrading and engine_version changes only when the upgrade succeeded (poll the database or the task; a failure leaves engine_version unchanged with last_error). Refusals: 409 database_not_active, database_busy, upgrade_in_progress, upgrade_replica_not_supported, upgrade_has_replicas, database_not_ready, node_upgrade_required, and the backup endpoint's refusals (without a backup policy the backup is a dump on the database server); 422 under target_version with reason invalid_target_version or unsupported_upgrade_path (offered: MySQL 8.4 to 9.7; MariaDB only when the platform provides the target version for the same operating system release, with available versions listed on the database page; PostgreSQL 15 to 17 or 18 and 17 to 18). 409 node_upgrade_required (managed cache only): the host needs an update first; nothing is changed. Parameter groups section (DB-GROUPS): 422 validation error under target_version while the database uses a group made for another version than the target; nothing starts."
     },
     {
       "id": "admin POST /api/v1/database/{managedDatabaseId}/abandon-recovery",
@@ -1728,7 +1728,7 @@
         "status": "excluded",
         "reason": "destructive/irreversible admin op excluded from the MCP server's safe allowlist"
       },
-      "contract_notes": "409 plan_in_use while a database is on the plan or a resize that started from it is not finished."
+      "contract_notes": "Deleting a plan group detaches its plans and deletes the group. There is no in-use refusal on this request; a plan itself answers 409 plan_in_use on its own delete."
     },
     {
       "id": "admin GET /api/v1/db/plan-group/{dbPlanGroupId}",
@@ -9662,7 +9662,7 @@
       "method": "DELETE",
       "path": "/api/database/{user_dbId}",
       "surface": "user",
-      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). New optional body field delete_backups (boolean, default false): also delete the database's backups (objects, point-in-time archive, records) once the VM is gone. The answer then carries backups:{deleted:boolean, remaining:integer, reason?:backup_storage_refused|backup_in_progress|backup_in_use_by_restore|backup_destination_unavailable|archive_prefix_shared|backup_purge_queued}; a refusing backup destination never fails the delete, retention finishes the removal. Without it the backups are kept and listed under /api/deleted-database-backups. The database status after a finished delete is the terminal value deleted (it stayed destroying before).",
+      "contract_notes": "DB-DELETED-BACKUPS (3.4.3). New optional body field delete_backups (boolean, default false): also delete the database's backups (objects, point-in-time archive, records) once the VM is gone. The answer then carries backups:{deleted:boolean, remaining:integer, reason?:backup_storage_refused|backup_in_progress|backup_in_use_by_restore|backup_destination_unavailable|archive_prefix_shared|backup_purge_queued}; a refusing backup destination never fails the delete, retention finishes the removal. Without it the backups are kept and listed under /api/deleted-database-backups. The database status after a finished delete is the terminal value deleted (it stayed destroying before). 409 (success:false, reason, message) when the delete of the database server is refused: public_ip_operation_in_flight (with Retry-After) while a public address change is being applied, else database_delete_refused; the database is kept unchanged, nothing is billed, and DELETE can be sent again.",
       "opentofu": {
         "status": "covered",
         "type": "iaas_managed_database"
@@ -9937,7 +9937,7 @@
         "status": "covered",
         "tool": "user.managed_database.upgrade"
       },
-      "contract_notes": "DB-UPGRADE (3.5.5). The upgrade is asynchronous: 200 carries task_id; a backup is taken first, the database status is then upgrading and engine_version changes only when the upgrade succeeded (poll the database or the task; a failure leaves engine_version unchanged with last_error). Refusals: 409 database_not_active, database_busy, upgrade_in_progress, upgrade_replica_not_supported, upgrade_has_replicas, database_not_ready, node_upgrade_required, pre_upgrade_backup_failed, and the backup endpoint's refusals (without a backup policy the backup is a dump on the database server); 422 under target_version with reason invalid_target_version or unsupported_upgrade_path (offered: MySQL 8.4 to 9.7; MariaDB only when the platform provides the target version for the same operating system release, with available versions listed on the database page; PostgreSQL 15 to 17 or 18 and 17 to 18). 409 node_upgrade_required (managed cache only): the host needs an update first; nothing is changed. Parameter groups section (DB-GROUPS): 422 validation error under target_version while the database uses a group made for another version than the target; nothing starts."
+      "contract_notes": "DB-UPGRADE (3.5.5). The upgrade is asynchronous: 200 carries task_id; a backup is taken first, the database status is then upgrading and engine_version changes only when the upgrade succeeded (poll the database or the task; a failure leaves engine_version unchanged with last_error). Refusals: 409 database_not_active, database_busy, upgrade_in_progress, upgrade_replica_not_supported, upgrade_has_replicas, database_not_ready, node_upgrade_required, and the backup endpoint's refusals (without a backup policy the backup is a dump on the database server); 422 under target_version with reason invalid_target_version or unsupported_upgrade_path (offered: MySQL 8.4 to 9.7; MariaDB only when the platform provides the target version for the same operating system release, with available versions listed on the database page; PostgreSQL 15 to 17 or 18 and 17 to 18). 409 node_upgrade_required (managed cache only): the host needs an update first; nothing is changed. Parameter groups section (DB-GROUPS): 422 validation error under target_version while the database uses a group made for another version than the target; nothing starts."
     },
     {
       "id": "user GET /api/database/{user_dbId}/vm-backups",
@@ -18896,7 +18896,7 @@
         "status": "excluded",
         "reason": "Cache clusters are beta; OpenTofu provider and MCP coverage pending GA."
       },
-      "contract_notes": "tls_mode of a cache cluster answers disabled (it answered optional, although clusters serve no TLS in this version). tls_mode required on create keeps answering 422 cluster_tls_not_supported. 422 replica_needs_persistence when replicas_per_shard > 0 and the selected parameter group sets persistence_mode to none."
+      "contract_notes": "tls_mode of a cache cluster answers disabled (it answered optional, although clusters serve no TLS in this version). tls_mode required on create keeps answering 422 cluster_tls_not_supported. 422 replica_needs_persistence when replicas_per_shard > 0 and the selected parameter group sets persistence_mode to none. 409 idempotency_key_reused when the Idempotency-Key of the request belongs to a cluster that failed or was removed: send the request again with a new key."
     },
     {
       "id": "user DELETE /api/cache-cluster/{clusterId}",
@@ -19181,7 +19181,7 @@
         "status": "excluded",
         "reason": "Cache clusters are beta; OpenTofu provider and MCP coverage pending GA."
       },
-      "contract_notes": "tls_mode of a cache cluster answers disabled (it answered optional, although clusters serve no TLS in this version). tls_mode required on create keeps answering 422 cluster_tls_not_supported. 422 replica_needs_persistence when replicas_per_shard > 0 and the selected parameter group sets persistence_mode to none."
+      "contract_notes": "tls_mode of a cache cluster answers disabled (it answered optional, although clusters serve no TLS in this version). tls_mode required on create keeps answering 422 cluster_tls_not_supported. 422 replica_needs_persistence when replicas_per_shard > 0 and the selected parameter group sets persistence_mode to none. 409 idempotency_key_reused when the Idempotency-Key of the request belongs to a cluster that failed or was removed: send the request again with a new key."
     }
   ]
 }
