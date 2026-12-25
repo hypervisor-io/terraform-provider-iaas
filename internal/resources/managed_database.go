@@ -958,6 +958,11 @@ func (r *managedDatabaseResource) applyParameterGroupAndWait(
 			// prior parameter_group_restart on failure so retry stays visible.
 			settled.ParameterGroupID = parameterGroupIDFromAPI(lastDB, types.StringNull())
 			settled.ParameterGroupRestart = priorState.ParameterGroupRestart
+			// The rotation and the resync come later in Update and never ran, so
+			// their tokens stay as they were and the password on file still works.
+			settled.ResetPassword = priorState.ResetPassword
+			settled.ResyncReplicas = priorState.ResyncReplicas
+			settled.Password = priorState.Password
 			resp.Diagnostics.AddError("Error applying managed database parameter group", waitErr.Error())
 			return &settled, false
 		}

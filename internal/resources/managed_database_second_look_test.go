@@ -965,3 +965,33 @@ func TestS10_RemoveAttributeThenPanelChangeThenBack(t *testing.T) {
 		resource.TestStep{Config: rdb, PlanOnly: true},
 	)
 }
+
+// A failed group apply stops before the rotation and the resync: their tokens
+// must not be saved as done, and the password on file must stay.
+func TestR05c_H1_FailedGroupApplyKeepsTokensAndPassword(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	rotations, resyncs := 0, 0
+	m.srv.Handle("POST", "/database/"+pid+"/reset-password", func(w http.ResponseWriter, r *http.Request) {
+		rotations++
+		writeJSON(w, 200, map[string]any{"success": true, "password": fmt.Sprintf("pw-%d", rotations)})
+	})
+	m.srv.Handle("POST", "/database/"+pid+"/resync-replicas", func(w http.ResponseWriter, r *http.Request) {
+		resyncs++
+		writeJSON(w, 200, map[string]any{"success": true})
+	})
+	first := m.cfg("8.0", grp(pgA, "now")+"\n  reset_password = \"1\"")
+	second := m.cfg("8.0", grp(pgB, "now")+"\n  reset_password = \"2\"\n  resync_replicas = \"1\"")
+	run(t,
+		resource.TestStep{Config: first, Check: resource.TestCheckResourceAttr(R, "password", "pw-1")},
+		resource.TestStep{PreConfig: func() { m.Lock(); failing(m, pgA); m.Unlock() }, Config: second, ExpectError: re(`previous settings remain`)},
+		resource.TestStep{RefreshState: true, ExpectNonEmptyPlan: true, Check: resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(R, "password", "pw-1"),
+			resource.TestCheckResourceAttr(R, "reset_password", "1"),
+			resource.TestCheckNoResourceAttr(R, "resync_replicas"),
+		)},
+		resource.TestStep{PreConfig: func() { m.Lock(); m.onGet = nil; strictPG(m); m.Unlock() }, Config: second, Check: resource.TestCheckResourceAttr(R, "password", "pw-2")},
+	)
+	if rotations != 2 || resyncs != 1 {
+		t.Fatalf("rotations = %d, resyncs = %d; want 2 and 1", rotations, resyncs)
+	}
+}
