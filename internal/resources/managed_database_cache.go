@@ -259,7 +259,7 @@ func (r *managedDatabaseResource) ValidateConfig(ctx context.Context, req resour
 		"persistence_mode": cfg.PersistenceMode,
 		"tls_mode":         cfg.TLSMode,
 	} {
-		if !value.IsNull() {
+		if !value.IsNull() && !value.IsUnknown() {
 			resp.Diagnostics.AddAttributeError(path.Root(name), "Argument only for caches",
 				name+" can only be set when engine is \"valkey\" or \"redis\".")
 		}
@@ -350,7 +350,7 @@ func (r *managedDatabaseResource) ModifyPlan(ctx context.Context, req resource.M
 		hasPlanPG, hasStatePG, pgChanged, pgRemoving, pgRestartNow := parameterGroupPlanActions(plan, state)
 		pendingPG, pdiags := getPendingParameterGroup(ctx, req.Private)
 		resp.Diagnostics.Append(pdiags...)
-		clearAlreadyDone := pendingPG == parameterGroupApplyClearValue && plan.ParameterGroupID.IsNull() && !hasStatePG && state.ParameterStatus.ValueString() != "failed"
+		clearAlreadyDone := isParameterGroupClearDone(pendingPG, plan, state, hasStatePG)
 		pgPendingRetry := !resp.Diagnostics.HasError() && !clearAlreadyDone && ((hasPlanPG && pendingPG == plan.ParameterGroupID.ValueString()) ||
 			(plan.ParameterGroupID.IsNull() && pendingPG == parameterGroupApplyClearValue))
 		if pgPendingRetry && !pgChanged && !pgRemoving && !pgRestartNow {

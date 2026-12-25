@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -132,8 +133,15 @@ func TestResizeManagedDatabaseAndWaitOnAnOlderPanel(t *testing.T) {
 	if _, err := s.run(t); err != nil {
 		t.Fatal(err)
 	}
-	if s.reads < 15 {
-		t.Fatalf("reads = %d, want 3 busy and 12 quiet", s.reads)
+	if s.reads < 16 {
+		t.Fatalf("reads = %d, want 3 busy and 13 quiet reads (12 complete idle intervals)", s.reads)
+	}
+	s = &resizeScript{old: true, steps: []resizeStep{doneStep}, busy: 0}
+	if _, err := s.run(t); err != nil {
+		t.Fatal(err)
+	}
+	if s.reads != 13 {
+		t.Fatalf("busy=0 reads = %d, want 13 (12 complete idle intervals)", s.reads)
 	}
 	s = &resizeScript{old: true, steps: []resizeStep{doneStep, rolledBackStep}, busy: 1}
 	_, err := s.run(t)
@@ -184,6 +192,123 @@ func TestResizeManagedDatabaseAndWaitReportsAnUnknownOutcome(t *testing.T) {
 	var unknown *ResizeUnconfirmedError
 	if !errors.As(err, &unknown) || !errors.Is(unknown.Cause, context.Canceled) || s.patches != 1 {
 		t.Fatalf("err = %v, patches = %d, want ResizeUnconfirmedError after one PATCH", err, s.patches)
+	}
+}
+
+func TestResizeManagedDatabaseAndWaitPreservesCancellationDuringRetryWait(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cancel  bool
+		wantErr error
+	}{
+		{name: "canceled", cancel: true, wantErr: context.Canceled},
+		{name: "deadline_exceeded", cancel: false, wantErr: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cancel context.CancelFunc
+			var ctx context.Context
+			if tc.cancel {
+				ctx, cancel = context.WithCancel(context.Background())
+			} else {
+				ctx, cancel = context.WithTimeout(context.Background(), 30*time.Millisecond)
+			}
+			defer cancel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "GET" && r.URL.Path == "/api/database/db-1" {
+					w.WriteHeader(http.StatusOK)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"success": true,
+						"managed_database": map[string]any{
+							"id": "db-1", "instance_id": "vm-1", "db_plan_id": "plan-old", "resize_pending": false,
+						},
+					})
+					return
+				}
+				if r.Method == "PATCH" && r.URL.Path == "/api/database/db-1/resize" {
+					w.Header().Set("X-Request-Id", "req-resize-409")
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"success": false,
+						"reason":  ReasonResizePending,
+						"message": "The last resize is still being applied.",
+					})
+					if tc.cancel {
+						go func() {
+							time.Sleep(15 * time.Millisecond)
+							cancel()
+						}()
+					}
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"data":[]}`))
+			}))
+			defer srv.Close()
+
+			_, err := New(srv.URL+"/api", "tok", 10*time.Second, false).ResizeManagedDatabaseAndWait(ctx, "db-1", "plan-new", 500*time.Millisecond)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v; want errors.Is(%v)", err, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), ReasonResizePending) || !strings.Contains(err.Error(), "The last resize is still being applied.") || !strings.Contains(err.Error(), "req-resize-409") {
+				t.Fatalf("err = %q; want refusal reason, message, and request id preserved", err.Error())
+			}
+		})
+	}
+}
+
+func TestResizeManagedDatabaseAndWaitRejectsMissingPlanID(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{
+			name: "empty_db_plan_id_with_resize_pending_false",
+			body: map[string]any{
+				"success": true,
+				"managed_database": map[string]any{
+					"id": "db-1", "instance_id": "vm-1", "db_plan_id": "", "resize_pending": false,
+				},
+			},
+		},
+		{
+			name: "missing_managed_database_envelope",
+			body: map[string]any{"success": true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			patched := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == "PATCH" && r.URL.Path == "/api/database/db-1/resize":
+					patched = true
+					w.WriteHeader(http.StatusOK)
+					_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "message": "Resize started."})
+				case r.Method == "GET" && r.URL.Path == "/api/database/db-1":
+					w.WriteHeader(http.StatusOK)
+					if !patched {
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"success":          true,
+							"managed_database": map[string]any{"id": "db-1", "instance_id": "vm-1", "db_plan_id": "plan-old", "resize_pending": false},
+						})
+						return
+					}
+					_ = json.NewEncoder(w).Encode(tc.body)
+				default:
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(`{"data":[]}`))
+				}
+			}))
+			defer srv.Close()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, err := New(srv.URL+"/api", "tok", 10*time.Second, false).ResizeManagedDatabaseAndWait(ctx, "db-1", "plan-new", time.Millisecond)
+			var unknown *ResizeUnconfirmedError
+			if !errors.As(err, &unknown) {
+				t.Fatalf("err = %v; want *ResizeUnconfirmedError when db_plan_id is missing/empty", err)
+			}
+		})
 	}
 }
 

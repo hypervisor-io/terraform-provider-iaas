@@ -708,12 +708,13 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 	}
 
 	hasPlanPG, hasStatePG, pgChanged, pgRemoving, pgRestartNow := parameterGroupPlanActions(plan, state)
+	hasCfgPG := !cfg.ParameterGroupID.IsNull() && !cfg.ParameterGroupID.IsUnknown() && cfg.ParameterGroupID.ValueString() != ""
 	pendingPG, pdiags := getPendingParameterGroup(ctx, req.Private)
 	resp.Diagnostics.Append(pdiags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	clearAlreadyDone := pendingPG == parameterGroupApplyClearValue && plan.ParameterGroupID.IsNull() && !hasStatePG && state.ParameterStatus.ValueString() != "failed"
+	clearAlreadyDone := isParameterGroupClearDone(pendingPG, plan, state, hasStatePG)
 	if clearAlreadyDone {
 		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, "")...)
 		resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, nil)...)
@@ -800,10 +801,10 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 		resp.Diagnostics.Append(setPendingParameterGroup(ctx, resp.Private, "")...)
 		if !hasPlanPG {
 			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, nil)...)
-		} else {
+		} else if hasCfgPG || pgPendingRetry {
 			resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
 		}
-	} else if hasPlanPG && !pgChanged && !pgRemoving && !pgRestartNow && !pgPendingRetry {
+	} else if hasCfgPG && hasPlanPG && !pgChanged && !pgRemoving && !pgRestartNow && !pgPendingRetry {
 		// N6: setting the same id takes ownership with no PATCH so a later removal works.
 		resp.Diagnostics.Append(resp.Private.SetKey(ctx, parameterGroupManagedKey, []byte("1"))...)
 	}
@@ -844,12 +845,21 @@ func (r *managedDatabaseResource) Update(ctx context.Context, req resource.Updat
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
 
+func isParameterGroupClearDone(pendingPG string, plan, state managedDatabaseModel, hasStatePG bool) bool {
+	status := state.ParameterStatus.ValueString()
+	return pendingPG == parameterGroupApplyClearValue &&
+		plan.ParameterGroupID.IsNull() &&
+		!hasStatePG &&
+		status != "failed" &&
+		status != "applying"
+}
+
 func parameterGroupPlanActions(plan, state managedDatabaseModel) (hasPlanPG, hasStatePG, pgChanged, pgRemoving, pgRestartNow bool) {
 	hasPlanPG = !plan.ParameterGroupID.IsNull() && !plan.ParameterGroupID.IsUnknown() && plan.ParameterGroupID.ValueString() != ""
 	hasStatePG = !state.ParameterGroupID.IsNull() && !state.ParameterGroupID.IsUnknown() && state.ParameterGroupID.ValueString() != ""
 	pgChanged = hasPlanPG && !plan.ParameterGroupID.Equal(state.ParameterGroupID)
 	pgRemoving = hasStatePG && plan.ParameterGroupID.IsNull()
-	pgRestartNow = hasPlanPG &&
+	pgRestartNow = (hasPlanPG || (plan.ParameterGroupID.IsNull() && !hasStatePG)) &&
 		state.ParameterGroupRestart.ValueString() == "later" &&
 		plan.ParameterGroupRestart.ValueString() == "now" &&
 		state.ParameterStatus.ValueString() == "restart_pending"

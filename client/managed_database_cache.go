@@ -184,7 +184,7 @@ func (c *Client) ResizeManagedDatabaseAndWait(ctx context.Context, id, planID st
 				return out, err
 			}
 			if waitErr := sleepContext(ctx, interval); waitErr != nil {
-				return out, fmt.Errorf("another change of the database did not finish in time, nothing was resized: %w", err)
+				return out, fmt.Errorf("another change of the database did not finish in time, nothing was resized (%w): %v", waitErr, err)
 			}
 		}
 		out.Message, _ = top["message"].(string)
@@ -202,33 +202,42 @@ func (c *Client) ResizeManagedDatabaseAndWait(ctx context.Context, id, planID st
 				return unconfirmed(err)
 			}
 		} else {
-			readErrors = 0
 			pending, known := ManagedDatabaseResizePending(db)
 			plan, _ := db["db_plan_id"].(string)
-			// The plan and the flag change together, so a different plan is final.
-			if plan != "" && plan != planID && !pending {
-				failed := &ResizeFailedError{DatabaseID: id, RequestedPlan: planID}
-				failed.Reason, _ = db["last_error"].(string)
-				for taskID, message := range c.failedResizeTasks(ctx, instanceID) {
-					if _, old := before[taskID]; !old && message != "" {
-						failed.Reason = message
-					}
+			if plan == "" {
+				if readErrors++; readErrors > 3 {
+					return unconfirmed(fmt.Errorf("managed database response omitted db_plan_id"))
 				}
-				return out, failed
-			}
-			instance, _ := db["instance"].(map[string]any)
-			switch {
-			case known && !pending:
-				quiet = 12
-			case known || truthy(instance["task_running"]):
-				quiet = 0
-			default:
-				quiet++
-			}
-			if quiet >= 12 {
-				out.Database = db
-				out.RestartRequired = restart || ManagedDatabaseRestartRequired(db)
-				return out, nil
+			} else {
+				readErrors = 0
+				// The plan and the flag change together, so a different plan is final.
+				if plan != planID && !pending {
+					failed := &ResizeFailedError{DatabaseID: id, RequestedPlan: planID}
+					failed.Reason, _ = db["last_error"].(string)
+					for taskID, message := range c.failedResizeTasks(ctx, instanceID) {
+						if _, old := before[taskID]; !old && message != "" {
+							failed.Reason = message
+						}
+					}
+					return out, failed
+				}
+				instance, _ := db["instance"].(map[string]any)
+				switch {
+				case known && !pending:
+					out.Database = db
+					out.RestartRequired = restart || ManagedDatabaseRestartRequired(db)
+					return out, nil
+				case known || truthy(instance["task_running"]):
+					quiet = 0
+				default:
+					quiet++
+				}
+				// Require twelve complete idle intervals after the first idle observation.
+				if quiet > 12 {
+					out.Database = db
+					out.RestartRequired = restart || ManagedDatabaseRestartRequired(db)
+					return out, nil
+				}
 			}
 		}
 		if err := sleepContext(ctx, interval); err != nil {

@@ -1009,3 +1009,317 @@ func TestR05c_H1_FailedGroupApplyKeepsTokensAndPassword(t *testing.T) {
 		t.Fatalf("rotations = %d, resyncs = %d; want 2 and 1", rotations, resyncs)
 	}
 }
+
+// Detaching with parameter_group_restart = "later" sets parameter_group_id null
+// and parameter_status "restart_pending". Moving parameter_group_restart to
+// "now" must send PATCH {"parameter_group_id": null, "restart": "now"}.
+func TestR04b_DeferredDetachLaterToNow(t *testing.T) {
+	for _, tc := range []struct {
+		engine string
+		ver    string
+	}{
+		{engine: "mysql", ver: "8.0"},
+		{engine: "valkey", ver: "8"},
+	} {
+		t.Run(tc.engine, func(t *testing.T) {
+			m := newPM(t, tc.engine, tc.ver)
+			m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+				m.db["parameter_group_id"] = b["parameter_group_id"]
+				if b["restart"] == "later" {
+					m.db["parameter_status"] = "restart_pending"
+					return 200, map[string]any{"success": true, "restart_pending": true}
+				}
+				m.db["parameter_status"] = nil
+				return 200, map[string]any{"success": true, "restart_pending": false}
+			}
+			run(t,
+				resource.TestStep{Config: m.cfg(tc.ver, grp(pgA, ""))},
+				resource.TestStep{
+					Config: m.cfg(tc.ver, `parameter_group_restart = "later"`),
+					Check: resource.ComposeAggregateTestCheckFunc(
+						resource.TestCheckNoResourceAttr(R, "parameter_group_id"),
+						resource.TestCheckResourceAttr(R, "parameter_status", "restart_pending"),
+					),
+				},
+				resource.TestStep{
+					Config: m.cfg(tc.ver, `parameter_group_restart = "now"`),
+					Check: resource.ComposeAggregateTestCheckFunc(
+						resource.TestCheckNoResourceAttr(R, "parameter_group_id"),
+						resource.TestCheckNoResourceAttr(R, "parameter_status"),
+					),
+				},
+				resource.TestStep{Config: m.cfg(tc.ver, `parameter_group_restart = "now"`), PlanOnly: true},
+			)
+			if len(m.pgBody) != 2 {
+				t.Fatalf("PATCHes = %v; want 2 (later detach, then now restart)", m.pgBody)
+			}
+			if m.pgBody[1]["parameter_group_id"] != nil || m.pgBody[1]["restart"] != "now" {
+				t.Fatalf("second PATCH = %v; want parameter_group_id=null restart=now", m.pgBody[1])
+			}
+		})
+	}
+}
+
+// An accepted detach reports parameter_group_id = null while parameter_status is
+// still "applying". While "applying" after a timeout, neither a re-plan nor an
+// unrelated update may treat the detach as done or drop pending/managed marks.
+func TestS2b_ClearTimesOutWhileApplyingKeepsPendingAndManaged(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		if m.db["parameter_status"] == "applying" {
+			return 409, map[string]any{"success": false, "reason": "task_running", "message": "Another operation is running."}
+		}
+		m.db["parameter_group_id"] = b["parameter_group_id"]
+		m.db["parameter_status"] = "applying"
+		return 200, map[string]any{"success": true}
+	}
+	c := m.cfg("8.0", "parameter_group_restart = \"now\"\n  timeouts { update = \"1s\" }")
+	cWithBackupFlag := m.cfg("8.0", "parameter_group_restart = \"now\"\n  delete_backups = true\n  timeouts { update = \"1s\" }")
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", grp(pgA, "now")+"\n  timeouts { update = \"1s\" }")},
+		resource.TestStep{Config: c, ExpectError: re(`Timed out`)},
+		// Still applying with null group: identical re-plan must NOT say no changes.
+		resource.TestStep{Config: c, PlanOnly: true, ExpectNonEmptyPlan: true},
+		// Unrelated edit while still applying must still wait on the pending detach (not clear markers).
+		resource.TestStep{Config: cWithBackupFlag, ExpectError: re(`another operation stayed running`)},
+		// Detach later fails on the server and restores pgA: next apply must retry detach and finish.
+		resource.TestStep{
+			PreConfig: func() {
+				m.Lock()
+				m.db["parameter_group_id"] = pgA
+				m.db["parameter_status"] = "failed"
+				m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+					m.db["parameter_group_id"] = b["parameter_group_id"]
+					m.db["parameter_status"] = nil
+					return 200, map[string]any{"success": true}
+				}
+				m.pgBody = nil
+				m.Unlock()
+			},
+			Config: cWithBackupFlag,
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckNoResourceAttr(R, "parameter_group_id"),
+				resource.TestCheckNoResourceAttr(R, "parameter_status"),
+				resource.TestCheckResourceAttr(R, "delete_backups", "true"),
+			),
+		},
+		resource.TestStep{Config: cWithBackupFlag, PlanOnly: true},
+	)
+	if len(m.pgBody) != 1 || m.pgBody[0]["parameter_group_id"] != nil {
+		t.Fatalf("retry PATCHes after failure = %v; want 1 detach PATCH", m.pgBody)
+	}
+}
+
+// An unrelated update (such as reset_password) when parameter_group_id is omitted
+// must never claim ownership of an externally attached or imported group.
+func TestR07c_UnrelatedUpdateDoesNotClaimUnmanagedGroup(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.srv.Handle("POST", "/database/"+pid+"/reset-password", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"success": true, "password": "rotated-pw"})
+	})
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", "")},
+		resource.TestStep{
+			PreConfig: func() {
+				m.Lock()
+				m.db["parameter_group_id"] = pgA
+				m.Unlock()
+			},
+			Config: m.cfg("8.0", `reset_password = "rotate-1"`),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(R, "parameter_group_id", pgA),
+				resource.TestCheckResourceAttr(R, "password", "rotated-pw"),
+			),
+		},
+		// Next plan with the exact same config must be empty and keep pgA attached.
+		resource.TestStep{
+			Config:   m.cfg("8.0", `reset_password = "rotate-1"`),
+			PlanOnly: true,
+		},
+		// Explicit adoption alongside an unrelated update DOES claim ownership so later removal detaches.
+		resource.TestStep{
+			Config: m.cfg("8.0", grp(pgA, "")+"\n  reset_password = \"rotate-2\""),
+			Check:  resource.TestCheckResourceAttr(R, "parameter_group_id", pgA),
+		},
+		resource.TestStep{
+			Config: m.cfg("8.0", "parameter_group_restart = \"now\"\n  reset_password = \"rotate-2\""),
+			Check:  resource.TestCheckNoResourceAttr(R, "parameter_group_id"),
+		},
+	)
+	if len(m.pgBody) != 1 || m.pgBody[0]["parameter_group_id"] != nil {
+		t.Fatalf("PATCHes = %v; want only the single detach after explicit adoption", m.pgBody)
+	}
+}
+
+// An imported database with a server-attached group must also stay unmanaged
+// after an unrelated update when parameter_group_id is omitted from config.
+func TestR07d_ImportedDatabaseUnrelatedUpdateDoesNotClaimGroup(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.db["parameter_group_id"] = pgA
+	m.srv.Handle("POST", "/database/"+pid+"/reset-password", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"success": true, "password": "imported-rotated-pw"})
+	})
+	run(t,
+		resource.TestStep{
+			Config:             m.cfg("8.0", ""),
+			ImportState:        true,
+			ImportStateId:      pid,
+			ImportStatePersist: true,
+			ResourceName:       R,
+		},
+		resource.TestStep{
+			Config: m.cfg("8.0", `reset_password = "rotate-1"`),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(R, "parameter_group_id", pgA),
+				resource.TestCheckResourceAttr(R, "password", "imported-rotated-pw"),
+			),
+		},
+		resource.TestStep{
+			Config:   m.cfg("8.0", `reset_password = "rotate-1"`),
+			PlanOnly: true,
+		},
+	)
+	if len(m.pgBody) != 0 {
+		t.Fatalf("PATCHes = %v; want 0 PATCH calls for imported database with unconfigured parameter group", m.pgBody)
+	}
+}
+
+// Moving parameter_group_restart from "later" to "now" while an unconfigured
+// server group is in restart_pending must not claim ownership of that group.
+func TestR07e_RestartLaterToNowDoesNotClaimUnmanagedGroup(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	m.onPG = func(m *pm, b map[string]any) (int, map[string]any) {
+		m.db["parameter_group_id"] = b["parameter_group_id"]
+		m.db["parameter_status"] = "in_sync"
+		return 200, map[string]any{"success": true}
+	}
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", `parameter_group_restart = "later"`)},
+		resource.TestStep{
+			PreConfig: func() {
+				m.Lock()
+				m.db["parameter_group_id"] = pgA
+				m.db["parameter_status"] = "restart_pending"
+				m.Unlock()
+			},
+			Config: m.cfg("8.0", `parameter_group_restart = "now"`),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(R, "parameter_group_id", pgA),
+				resource.TestCheckResourceAttr(R, "parameter_status", "in_sync"),
+			),
+		},
+		resource.TestStep{
+			Config:   m.cfg("8.0", `parameter_group_restart = "now"`),
+			PlanOnly: true,
+		},
+	)
+	if len(m.pgBody) != 1 || m.pgBody[0]["parameter_group_id"] != pgA {
+		t.Fatalf("PATCHes = %v; want 1 PATCH naming %s", m.pgBody, pgA)
+	}
+}
+
+// Removing a version-pinned parameter_group_id and upgrading engine_version in
+// the same apply must detach the old group before posting /upgrade.
+func TestR08d_RemoveGroupAndUpgradeDetachesFirst(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	strictPG(m)
+	m.onUpg = func(m *pm, b map[string]any) (int, map[string]any) {
+		if m.db["parameter_group_id"] != nil {
+			return 422, map[string]any{
+				"success": false,
+				"reason":  "parameter_group_version_mismatch",
+				"message": "The parameter group is not for version 8.4.",
+			}
+		}
+		m.db["engine_version"] = "8.4"
+		m.task = map[string]any{"status": "done"}
+		return 200, map[string]any{"success": true, "task_id": "t1"}
+	}
+	run(t,
+		resource.TestStep{Config: m.cfg("8.0", grp(pgA, ""))},
+		resource.TestStep{
+			Config: m.cfg("8.4", `parameter_group_restart = "now"`),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(R, "engine_version", "8.4"),
+				resource.TestCheckNoResourceAttr(R, "parameter_group_id"),
+			),
+		},
+	)
+	if len(m.pgBody) != 1 || m.pgBody[0]["parameter_group_id"] != nil {
+		t.Fatalf("PATCHes = %v; want 1 detach before upgrade", m.pgBody)
+	}
+	if len(m.upBody) != 1 || m.upBody[0]["target_version"] != "8.4" {
+		t.Fatalf("upgrades = %v; want 1 upgrade to 8.4", m.upBody)
+	}
+}
+
+// ValidateConfig must defer unknown cache arguments on SQL engines until known.
+func TestValidateConfig_DefersUnknownCacheArgsOnSQL(t *testing.T) {
+	r := resources.NewManagedDatabaseResource().(fwresource.ResourceWithValidateConfig)
+	var sResp fwresource.SchemaResponse
+	r.(fwresource.Resource).Schema(context.Background(), fwresource.SchemaRequest{}, &sResp)
+	objType := sResp.Schema.Type().TerraformType(context.Background()).(tftypes.Object)
+	mk := func(cacheVal any) tftypes.Value {
+		vals := map[string]tftypes.Value{}
+		for name, ty := range objType.AttributeTypes {
+			vals[name] = tftypes.NewValue(ty, nil)
+		}
+		vals["name"] = tftypes.NewValue(tftypes.String, "sql-db")
+		vals["engine"] = tftypes.NewValue(tftypes.String, "mysql")
+		vals["engine_version"] = tftypes.NewValue(tftypes.String, "8.0")
+		vals["db_plan_id"] = tftypes.NewValue(tftypes.String, "35500000-1111-0000-0000-000000000002")
+		vals["vpc_id"] = tftypes.NewValue(tftypes.String, "35500000-1111-0000-0000-000000000003")
+		vals["vpc_subnet_id"] = tftypes.NewValue(tftypes.String, "35500000-1111-0000-0000-000000000004")
+		vals["cache_topology"] = tftypes.NewValue(tftypes.String, cacheVal)
+		vals["persistence_mode"] = tftypes.NewValue(tftypes.String, cacheVal)
+		vals["tls_mode"] = tftypes.NewValue(tftypes.String, cacheVal)
+		return tftypes.NewValue(objType, vals)
+	}
+	var unknownResp fwresource.ValidateConfigResponse
+	r.ValidateConfig(context.Background(), fwresource.ValidateConfigRequest{
+		Config: tfsdk.Config{Schema: sResp.Schema, Raw: mk(tftypes.UnknownValue)},
+	}, &unknownResp)
+	if unknownResp.Diagnostics.HasError() {
+		t.Fatalf("expected unknown cache args on mysql to be deferred, got diagnostics: %v", unknownResp.Diagnostics)
+	}
+	var knownResp fwresource.ValidateConfigResponse
+	r.ValidateConfig(context.Background(), fwresource.ValidateConfigRequest{
+		Config: tfsdk.Config{Schema: sResp.Schema, Raw: mk("required")},
+	}, &knownResp)
+	if len(knownResp.Diagnostics.Errors()) != 3 {
+		t.Fatalf("expected 3 errors for known cache args on mysql, got: %v", knownResp.Diagnostics)
+	}
+}
+
+// SQL database with null variable cache args applies cleanly, while a late-known
+// cache value from terraform_data is still refused before any POST /databases.
+func TestValidateConfig_SQLNullVarAppliesAndLateValueRefused(t *testing.T) {
+	m := newPM(t, "mysql", "8.0")
+	nullVarCfg := `
+variable "v" {
+  type    = string
+  default = null
+}
+` + m.cfg("8.0", `
+  cache_topology   = var.v
+  persistence_mode = var.v
+  tls_mode         = var.v
+`)
+	run(t, resource.TestStep{Config: nullVarCfg})
+
+	m2 := newPM(t, "mysql", "8.0")
+	lateValCfg := `
+resource "terraform_data" "x" {
+  input = "required"
+}
+` + m2.cfg("8.0", `
+  tls_mode = terraform_data.x.output
+`)
+	run(t, resource.TestStep{
+		Config:      lateValCfg,
+		ExpectError: re(`Argument only for caches`),
+	})
+	if got := len(m2.srv.Requests("POST", "/databases")); got != 0 {
+		t.Fatalf("POST /databases calls = %d; want 0 when late-known cache arg is refused", got)
+	}
+}

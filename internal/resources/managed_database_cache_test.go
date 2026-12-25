@@ -208,6 +208,45 @@ func TestUnitManagedDatabase_failedResizeKeepsThePlan(t *testing.T) {
 	}
 }
 
+func TestUnitManagedDatabase_subnetChangeToPublicRefusesOptionalTLSBeforeDestroy(t *testing.T) {
+	ensureTFBinary(t)
+	t.Setenv("IAAS_INSTANCE_POLL_INTERVAL", "1ms")
+	srv := acctest.NewMockServer(t)
+	m := &cacheMock{subnetType: "private"}
+	m.handle(srv)
+	srv.Handle("GET", "/vpc/vpc-1/subnet/sub-pub", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"success": true, "subnet": map[string]any{"id": "sub-pub", "type": "public"}})
+	})
+	cfgForSubnet := func(subnet string) string {
+		return acctest.ProviderConfig(srv.Endpoint()) + `
+resource "iaas_managed_database" "test" {
+  name           = "c1"
+  engine         = "valkey"
+  engine_version = "8.1"
+  db_plan_id     = "plan-1"
+  vpc_id         = "vpc-1"
+  vpc_subnet_id  = "` + subnet + `"
+  tls_mode       = "optional"
+}
+`
+	}
+
+	resource.Test(t, resource.TestCase{
+		IsUnitTest:               true,
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{Config: cfgForSubnet("sub-1")},
+			{
+				Config:      cfgForSubnet("sub-pub"),
+				ExpectError: regexp.MustCompile(`A public subnet requires TLS`),
+			},
+		},
+	})
+	if got := len(srv.Requests("DELETE", "/database/db-1")); got != 1 {
+		t.Fatalf("deletes = %d, want only the final teardown (no destroy before public-subnet TLS check)", got)
+	}
+}
+
 func TestUnitManagedDatabase_cacheArgumentsRefused(t *testing.T) {
 	ensureTFBinary(t)
 	srv := acctest.NewMockServer(t)
@@ -231,6 +270,35 @@ resource "iaas_managed_database" "test" {
 				ExpectError: regexp.MustCompile(`value must be one of`)},
 			{Config: cacheConfig(srv.Endpoint(), "plan-1", `  cache_topology = "cluster"`), PlanOnly: true,
 				ExpectError: regexp.MustCompile(`value must be one of`)},
+			{
+				Config: acctest.ProviderConfig(srv.Endpoint()) + `
+variable "cache_topology" {
+  type    = string
+  default = null
+}
+variable "persistence_mode" {
+  type    = string
+  default = null
+}
+variable "tls_mode" {
+  type    = string
+  default = null
+}
+resource "iaas_managed_database" "test" {
+  name             = "d1"
+  engine           = "mysql"
+  engine_version   = "8.0"
+  db_plan_id       = "plan-1"
+  vpc_id           = "vpc-1"
+  vpc_subnet_id    = "sub-1"
+  cache_topology   = var.cache_topology
+  persistence_mode = var.persistence_mode
+  tls_mode         = var.tls_mode
+}
+`,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
 		},
 	})
 }
