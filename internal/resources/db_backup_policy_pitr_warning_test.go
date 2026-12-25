@@ -3,15 +3,22 @@ package resources_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"regexp"
 	"sync"
 	"testing"
+	"time"
 
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
+	"github.com/hypervisor-io/terraform-provider-iaas/client"
 	"github.com/hypervisor-io/terraform-provider-iaas/internal/acctest"
+	"github.com/hypervisor-io/terraform-provider-iaas/internal/resources"
 )
 
 const pitrWarnText = "Incremental backups are off: a MySQL or MariaDB database can be restored only up to its last full backup."
@@ -197,5 +204,139 @@ func TestUnitDBBackupPolicy_pitrWarningExistingState(t *testing.T) {
 		if got := attrs["pitr_warning"]; got.IsNull() == reports {
 			t.Fatalf("reports=%v: pitr_warning after refresh = %s", reports, got)
 		}
+	}
+}
+
+// A create whose read-back fails still tracks the policy, so the next apply
+// replaces it instead of leaving it behind and making a second one.
+func TestUnitDBBackupPolicy_failedReadBackKeepsThePolicy(t *testing.T) {
+	ensureTFBinary(t)
+	const dbID = "88888888-8888-8888-8888-000000000001"
+	var mu sync.Mutex
+	existing := map[string]bool{}
+	attached := map[string]bool{}
+	creates, failReads := 0, true
+	srv := acctest.NewMockServer(t)
+	policy := func(id string) map[string]any {
+		dbs := []any{}
+		if attached[id] {
+			dbs = append(dbs, map[string]any{"id": dbID})
+		}
+		return map[string]any{"id": id, "name": "b", "s3_endpoint": "s3.example.com", "s3_bucket": "b",
+			"s3_region": "r", "full_backup_frequency": "daily", "full_backup_time": "02:00",
+			"incremental_frequency": "none", "pitr_enabled": false, "retention_full_count": 7,
+			"retention_incremental_days": 7, "retention_pitr_hours": 24, "encryption_enabled": false,
+			"status": "active", "managed_databases": dbs}
+	}
+	srv.Handle("POST", "/networking/db-backup-policies", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		creates++
+		id := fmt.Sprintf("88888888-8888-8888-8888-00000000010%d", creates)
+		existing[id] = true
+		base := "/networking/db-backup-policy/" + id
+		srv.Handle("GET", base, func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case !existing[id]:
+				writeJSON(w, http.StatusNotFound, map[string]any{"error": "x"})
+			case failReads:
+				writeJSON(w, http.StatusForbidden, map[string]any{"message": "read refused"})
+			default:
+				writeJSON(w, http.StatusOK, map[string]any{"policy": policy(id)})
+			}
+		})
+		srv.Handle("POST", base+"/attach", func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			attached[id] = true
+			writeJSON(w, http.StatusOK, map[string]any{"success": true})
+		})
+		srv.Handle("POST", base+"/detach", func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			attached[id] = false
+			writeJSON(w, http.StatusOK, map[string]any{"success": true})
+		})
+		srv.Handle("DELETE", base, func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			delete(existing, id)
+			writeJSON(w, http.StatusOK, map[string]any{"success": true})
+		})
+		writeJSON(w, http.StatusOK, map[string]any{"success": true, "policy": policy(id)})
+	})
+	config := acctest.ProviderConfig(srv.Endpoint()) + `
+resource "iaas_db_backup_policy" "w" {
+  name                       = "b"
+  s3_endpoint                = "s3.example.com"
+  s3_bucket                  = "b"
+  s3_region                  = "r"
+  s3_access_key              = "ak"
+  s3_secret_key              = "sk"
+  full_backup_frequency      = "daily"
+  full_backup_time           = "02:00"
+  incremental_frequency      = "none"
+  retention_full_count       = 7
+  retention_incremental_days = 7
+  retention_pitr_hours       = 24
+  database_ids               = ["` + dbID + `"]
+  confirm_restart            = true
+}
+`
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{Config: config, ExpectError: regexp.MustCompile(`(?s)read\s+refused`)},
+			{
+				PreConfig: func() { mu.Lock(); failReads = false; mu.Unlock() },
+				Config:    config,
+				Check:     resource.TestCheckResourceAttr("iaas_db_backup_policy.w", "database_ids.#", "1"),
+			},
+		},
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(existing) != 0 {
+		t.Fatalf("policies left on the panel after destroy: %v", existing)
+	}
+}
+
+// The state kept after a failed read-back is complete: an unknown value in it
+// would be a second error from OpenTofu.
+func TestUnitDBBackupPolicy_failedReadBackStateIsKnown(t *testing.T) {
+	ctx := context.Background()
+	srv := acctest.NewMockServer(t)
+	const id = "88888888-8888-8888-8888-000000000200"
+	srv.HandleJSON("POST", "/networking/db-backup-policies", http.StatusOK, `{"success":true,"policy":{"id":"`+id+`"}}`)
+	srv.HandleJSON("GET", "/networking/db-backup-policy/"+id, http.StatusForbidden, `{"message":"read refused"}`)
+
+	r := resources.NewDBBackupPolicyResource().(fwresource.ResourceWithConfigure)
+	r.Configure(ctx, fwresource.ConfigureRequest{ProviderData: client.New(srv.Endpoint(), "t", 5*time.Second, false)}, &fwresource.ConfigureResponse{})
+	var schema fwresource.SchemaResponse
+	r.Schema(ctx, fwresource.SchemaRequest{}, &schema)
+	typ := schema.Schema.Type().TerraformType(ctx).(tftypes.Object)
+	values := map[string]tftypes.Value{}
+	for name, attrType := range typ.AttributeTypes {
+		values[name] = tftypes.NewValue(attrType, nil)
+	}
+	// What OpenTofu leaves to the provider at create.
+	for _, name := range []string{"id", "status", "pitr_enabled", "encryption_enabled", "pitr_warning"} {
+		values[name] = tftypes.NewValue(typ.AttributeTypes[name], tftypes.UnknownValue)
+	}
+	plan := tftypes.NewValue(typ, values)
+
+	resp := fwresource.CreateResponse{State: tfsdk.State{Schema: schema.Schema, Raw: tftypes.NewValue(typ, nil)}}
+	r.Create(ctx, fwresource.CreateRequest{
+		Plan:   tfsdk.Plan{Schema: schema.Schema, Raw: plan},
+		Config: tfsdk.Config{Schema: schema.Schema, Raw: plan},
+	}, &resp)
+
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected the read-back error")
+	}
+	if resp.State.Raw.IsNull() || !resp.State.Raw.IsFullyKnown() {
+		t.Fatalf("state = %v; want the policy with every value known", resp.State.Raw)
 	}
 }

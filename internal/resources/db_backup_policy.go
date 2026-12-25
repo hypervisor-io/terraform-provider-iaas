@@ -442,12 +442,27 @@ func (r *dbBackupPolicyResource) Create(ctx context.Context, req resource.Create
 			DatabaseIDs:              dbSet,
 			ConfirmRestart:           plan.ConfirmRestart,
 		}
+		// State cannot hold a value the plan left to the server.
+		if state.PitrEnabled.IsUnknown() {
+			state.PitrEnabled = types.BoolNull()
+		}
+		if state.EncryptionEnabled.IsUnknown() {
+			state.EncryptionEnabled = types.BoolNull()
+		}
 		if len(attachFailures) == 0 {
 			resp.Diagnostics.Append(readDiags...)
 			if notFound {
 				resp.Diagnostics.AddError("Error creating database backup policy",
 					"the policy disappeared immediately after creation")
+				return
 			}
+			// The policy exists: tracked, the next apply replaces it instead of
+			// leaving it behind and making a second one.
+			resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+			resp.Diagnostics.AddError(
+				"Backup policy created, but it could not be read back",
+				fmt.Sprintf("The policy %s was created and saved in state. Because OpenTofu marks a resource tainted when Create returns an error, the next apply replaces it; run `tofu untaint` (or `terraform untaint`) first to keep it.", id),
+			)
 			return
 		}
 	}
