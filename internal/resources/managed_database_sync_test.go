@@ -1,17 +1,26 @@
 package resources_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	rschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 
+	"github.com/hypervisor-io/terraform-provider-iaas/client"
 	"github.com/hypervisor-io/terraform-provider-iaas/internal/acctest"
+	"github.com/hypervisor-io/terraform-provider-iaas/internal/resources"
 )
 
 const (
@@ -1024,9 +1033,53 @@ resource "iaas_db_backup_policy" "t" {
 	}
 }
 
-func TestUnitManagedDatabase_upgradeDefaultTimeoutIsSixHours(t *testing.T) {
-	// Smoke check that the default upgrade timeout helper is 6h via the schema description
-	// and that a short explicit timeout reports continuing in the background.
+// resourceValue builds a value of the schema of r with every attribute null
+// except set, for calling a method of the resource directly.
+func resourceValue(t *testing.T, r fwresource.Resource, set map[string]any) (rschema.Schema, tftypes.Value) {
+	t.Helper()
+	var resp fwresource.SchemaResponse
+	r.Schema(context.Background(), fwresource.SchemaRequest{}, &resp)
+	typ := resp.Schema.Type().TerraformType(context.Background()).(tftypes.Object)
+	values := map[string]tftypes.Value{}
+	for name, attrType := range typ.AttributeTypes {
+		values[name] = tftypes.NewValue(attrType, set[name])
+	}
+	return resp.Schema, tftypes.NewValue(typ, values)
+}
+
+// Without a timeouts block an upgrade waits six hours. The deadline of the call
+// ends the wait at once, and the message names the timeout that was in force.
+func TestUnitManagedDatabase_upgradeWithoutTimeoutsBlockWaitsSixHours(t *testing.T) {
+	t.Setenv("IAAS_INSTANCE_POLL_INTERVAL", "1ms")
+	srv := acctest.NewMockServer(t)
+	srv.HandleJSON("GET", "/database/"+syncDBID, http.StatusOK,
+		`{"success":true,"managed_database":{"id":"`+syncDBID+`","engine_version":"8.0","status":"upgrading"}}`)
+	srv.HandleJSON("POST", "/database/"+syncDBID+"/upgrade", http.StatusOK, `{"success":true,"task_id":"t1"}`)
+	srv.HandleJSON("GET", "/task/t1", http.StatusOK, `{"success":true,"task":{"id":"t1","status":"started"}}`)
+
+	r := resources.NewManagedDatabaseResource().(fwresource.ResourceWithConfigure)
+	r.Configure(context.Background(), fwresource.ConfigureRequest{ProviderData: client.New(srv.Endpoint(), "t", 5*time.Second, false)}, &fwresource.ConfigureResponse{})
+	at := func(version string) (rschema.Schema, tftypes.Value) {
+		return resourceValue(t, r, map[string]any{"id": syncDBID, "engine": "mysql", "engine_version": version, "db_plan_id": syncPlanID})
+	}
+	schema, before := at("8.0")
+	_, after := at("8.4")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	resp := fwresource.UpdateResponse{State: tfsdk.State{Schema: schema, Raw: before}}
+	r.Update(ctx, fwresource.UpdateRequest{
+		State:  tfsdk.State{Schema: schema, Raw: before},
+		Plan:   tfsdk.Plan{Schema: schema, Raw: after},
+		Config: tfsdk.Config{Schema: schema, Raw: after},
+	}, &resp)
+
+	if errs := resp.Diagnostics.Errors(); len(errs) != 1 || !strings.Contains(errs[0].Detail(), "stopped waiting after 6h0m0s") {
+		t.Fatalf("diagnostics = %v; want a wait of 6h0m0s", resp.Diagnostics)
+	}
+}
+
+func TestUnitManagedDatabase_upgradeShortTimeoutSaysItContinues(t *testing.T) {
 	m := newSyncMock(t, "mysql", "8.0")
 	m.onUpg = func(m *syncMock, _ map[string]any) (int, map[string]any) {
 		m.db["status"] = "upgrading"
@@ -1096,6 +1149,27 @@ resource "iaas_db_parameter_group" "g" {
 	})
 	if patches != 1 {
 		t.Fatalf("patches = %d; want 1", patches)
+	}
+
+	// The step runner does not show warnings, so the same change goes to Update.
+	r := resources.NewDBParameterGroupResource().(fwresource.ResourceWithConfigure)
+	r.Configure(context.Background(), fwresource.ConfigureRequest{ProviderData: client.New(srv.Endpoint(), "t", 5*time.Second, false)}, &fwresource.ConfigureResponse{})
+	group := func(maxConnections string) (rschema.Schema, tftypes.Value) {
+		return resourceValue(t, r, map[string]any{"id": pgID, "name": "g1", "engine": "mysql",
+			"parameters": map[string]tftypes.Value{"max_connections": tftypes.NewValue(tftypes.String, maxConnections)}})
+	}
+	schema, before := group("100")
+	_, after := group("200")
+	resp := fwresource.UpdateResponse{State: tfsdk.State{Schema: schema, Raw: before}}
+	r.Update(context.Background(), fwresource.UpdateRequest{
+		State: tfsdk.State{Schema: schema, Raw: before},
+		Plan:  tfsdk.Plan{Schema: schema, Raw: after},
+	}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatal(resp.Diagnostics)
+	}
+	if warnings := resp.Diagnostics.Warnings(); len(warnings) != 1 || !strings.Contains(warnings[0].Detail(), "2 database(s)") {
+		t.Fatalf("warnings = %v; want one that names 2 database(s)", warnings)
 	}
 }
 
