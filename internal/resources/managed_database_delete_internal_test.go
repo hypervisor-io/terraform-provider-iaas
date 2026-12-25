@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
@@ -39,11 +40,17 @@ func (f *dbDelFake) bodies() [][]byte {
 	return out
 }
 
+func boolPtr(v bool) *bool { return &v }
+
 type dbDelResourceSpec struct {
 	name          string
 	kind          string // "managed_database" or "db_replica"
 	engine        string
-	deleteBackups bool
+	deleteBackups *bool // nil leaves attribute null in state
+}
+
+func (s dbDelResourceSpec) wantsDeleteBackupsBody() bool {
+	return s.kind == "managed_database" && s.deleteBackups != nil && *s.deleteBackups
 }
 
 func (s dbDelResourceSpec) invokeDelete(t *testing.T, ctx context.Context, f *dbDelFake, deleteTimeout string) resource.DeleteResponse {
@@ -93,8 +100,8 @@ func (s dbDelResourceSpec) invokeDelete(t *testing.T, ctx context.Context, f *db
 		if s.engine != "" {
 			vals["engine"] = tftypes.NewValue(tftypes.String, s.engine)
 		}
-		if s.deleteBackups {
-			vals["delete_backups"] = tftypes.NewValue(tftypes.Bool, true)
+		if s.deleteBackups != nil {
+			vals["delete_backups"] = tftypes.NewValue(tftypes.Bool, *s.deleteBackups)
 		}
 	}
 	if deleteTimeout != "" {
@@ -118,26 +125,58 @@ func (s dbDelResourceSpec) invokeDelete(t *testing.T, ctx context.Context, f *db
 	return resp
 }
 
-func installFakeDeleteClock(t *testing.T) (*[]time.Duration, func() time.Duration) {
+type fakeDeleteClock struct {
+	mu    sync.Mutex
+	start time.Time
+	now   time.Time
+	waits []time.Duration
+}
+
+func (c *fakeDeleteClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+func (c *fakeDeleteClock) elapsed() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now.Sub(c.start)
+}
+
+func (c *fakeDeleteClock) recordedWaits() []time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]time.Duration, len(c.waits))
+	copy(out, c.waits)
+	return out
+}
+
+func installFakeDeleteClock(t *testing.T) *fakeDeleteClock {
 	t.Helper()
 	start := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
-	now := start
-	var waits []time.Duration
+	clk := &fakeDeleteClock{start: start, now: start}
 
-	databaseDeleteNow = func() time.Time { return now }
+	databaseDeleteNow = func() time.Time {
+		clk.mu.Lock()
+		defer clk.mu.Unlock()
+		return clk.now
+	}
 	databaseDeleteSleep = func(ctx context.Context, d time.Duration) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		waits = append(waits, d)
-		now = now.Add(d)
+		clk.mu.Lock()
+		clk.waits = append(clk.waits, d)
+		clk.now = clk.now.Add(d)
+		clk.mu.Unlock()
 		return nil
 	}
 	t.Cleanup(func() {
 		databaseDeleteNow = nil
 		databaseDeleteSleep = nil
 	})
-	return &waits, func() time.Duration { return now.Sub(start) }
+	return clk
 }
 
 func dbDelOK(w http.ResponseWriter) {
@@ -145,18 +184,25 @@ func dbDelOK(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`{"success":true,"message":"Managed database deleted."}`))
 }
 
+// unexpectedExtraDelete answers 500 (non-retryable) so any runaway retry loop
+// fails immediately rather than spinning until test timeout.
+func unexpectedExtraDelete(w http.ResponseWriter, n int32) {
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = fmt.Fprintf(w, `{"success":false,"message":"unexpected extra delete call #%d"}`, n)
+}
+
 const dbDestroyingShow = `{"success":true,"managed_database":{"id":"db-1","status":"destroying"}}`
 
 var allDBDeleteTargets = []dbDelResourceSpec{
-	{name: "managed_database_sql", kind: "managed_database", engine: "mysql", deleteBackups: true},
-	{name: "managed_database_cache", kind: "managed_database", engine: "valkey", deleteBackups: true},
+	{name: "managed_database_sql", kind: "managed_database", engine: "mysql", deleteBackups: boolPtr(true)},
+	{name: "managed_database_cache", kind: "managed_database", engine: "valkey", deleteBackups: boolPtr(true)},
 	{name: "db_replica", kind: "db_replica"},
 }
 
 func TestDatabaseDelete_PublicIPInFlightTwiceThen200(t *testing.T) {
 	for _, target := range allDBDeleteTargets {
 		t.Run(target.name, func(t *testing.T) {
-			waits, _ := installFakeDeleteClock(t)
+			clk := installFakeDeleteClock(t)
 			f := &dbDelFake{
 				onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
 					switch n {
@@ -168,8 +214,10 @@ func TestDatabaseDelete_PublicIPInFlightTwiceThen200(t *testing.T) {
 						w.Header().Set("Retry-After", "45")
 						w.WriteHeader(http.StatusConflict)
 						_, _ = w.Write([]byte(`{"success":false,"reason":"public_ip_operation_in_flight","message":"A public IP change is still in flight."}`))
-					default:
+					case 3:
 						dbDelOK(w)
+					default:
+						unexpectedExtraDelete(w, n)
 					}
 				},
 				showReply: func(n int32) (int, string) {
@@ -191,12 +239,12 @@ func TestDatabaseDelete_PublicIPInFlightTwiceThen200(t *testing.T) {
 				t.Fatalf("shows = %d; want 2 (destroying then 404)", got)
 			}
 			wantWaits := []time.Duration{30 * time.Second, 45 * time.Second}
-			if !reflect.DeepEqual(*waits, wantWaits) {
-				t.Fatalf("waits = %v; want %v", *waits, wantWaits)
+			if got := clk.recordedWaits(); !reflect.DeepEqual(got, wantWaits) {
+				t.Fatalf("waits = %v; want %v", got, wantWaits)
 			}
 
 			bodies := f.bodies()
-			if target.deleteBackups {
+			if target.wantsDeleteBackupsBody() {
 				for i, raw := range bodies {
 					var body map[string]any
 					if err := json.Unmarshal(raw, &body); err != nil {
@@ -217,13 +265,67 @@ func TestDatabaseDelete_PublicIPInFlightTwiceThen200(t *testing.T) {
 	}
 }
 
+func TestDatabaseDelete_DeleteBackupsUnsetOrFalseOmitsBodyAcrossRetries(t *testing.T) {
+	specs := []dbDelResourceSpec{
+		{name: "managed_database_sql_nil", kind: "managed_database", engine: "mysql", deleteBackups: nil},
+		{name: "managed_database_sql_false", kind: "managed_database", engine: "mysql", deleteBackups: boolPtr(false)},
+		{name: "managed_database_cache_nil", kind: "managed_database", engine: "valkey", deleteBackups: nil},
+		{name: "managed_database_cache_false", kind: "managed_database", engine: "valkey", deleteBackups: boolPtr(false)},
+	}
+	for _, target := range specs {
+		t.Run(target.name, func(t *testing.T) {
+			clk := installFakeDeleteClock(t)
+			f := &dbDelFake{
+				onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
+					switch n {
+					case 1:
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(`{"success":false,"reason":"public_ip_operation_in_flight","message":"IP change in flight."}`))
+					case 2:
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(`{"success":false,"reason":"database_delete_refused","message":"Host busy."}`))
+					case 3:
+						dbDelOK(w)
+					default:
+						unexpectedExtraDelete(w, n)
+					}
+				},
+				showReply: func(int32) (int, string) {
+					return http.StatusNotFound, `{"message":"Managed Database not found"}`
+				},
+			}
+
+			resp := target.invokeDelete(t, context.Background(), f, "")
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected error: %v", resp.Diagnostics)
+			}
+			if got := atomic.LoadInt32(&f.deletes); got != 3 {
+				t.Fatalf("deletes = %d; want 3", got)
+			}
+			if got := atomic.LoadInt32(&f.shows); got != 1 {
+				t.Fatalf("shows = %d; want 1", got)
+			}
+			wantWaits := []time.Duration{30 * time.Second, 15 * time.Second}
+			if got := clk.recordedWaits(); !reflect.DeepEqual(got, wantWaits) {
+				t.Fatalf("waits = %v; want %v", got, wantWaits)
+			}
+			for i, raw := range f.bodies() {
+				if len(raw) != 0 {
+					t.Fatalf("attempt %d: body = %q; want empty body when delete_backups is unset or false", i+1, string(raw))
+				}
+			}
+		})
+	}
+}
+
 func TestDatabaseDelete_RefusedBackoffCapThen200(t *testing.T) {
 	for _, target := range allDBDeleteTargets {
 		t.Run(target.name, func(t *testing.T) {
-			waits, _ := installFakeDeleteClock(t)
+			clk := installFakeDeleteClock(t)
 			f := &dbDelFake{
 				onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
-					if n <= 4 {
+					switch {
+					case n <= 4:
 						// Include a small Retry-After header on attempt 1 to confirm
 						// database_delete_refused uses its own 15s->30s->60s->60s backoff.
 						if n == 1 {
@@ -231,9 +333,11 @@ func TestDatabaseDelete_RefusedBackoffCapThen200(t *testing.T) {
 						}
 						w.WriteHeader(http.StatusConflict)
 						_, _ = w.Write([]byte(`{"success":false,"reason":"database_delete_refused","message":"Backing host refused delete temporarily."}`))
-						return
+					case n == 5:
+						dbDelOK(w)
+					default:
+						unexpectedExtraDelete(w, n)
 					}
-					dbDelOK(w)
 				},
 				showReply: func(n int32) (int, string) {
 					if n < 2 {
@@ -259,10 +363,10 @@ func TestDatabaseDelete_RefusedBackoffCapThen200(t *testing.T) {
 				60 * time.Second,
 				60 * time.Second,
 			}
-			if !reflect.DeepEqual(*waits, wantWaits) {
-				t.Fatalf("waits = %v; want %v", *waits, wantWaits)
+			if got := clk.recordedWaits(); !reflect.DeepEqual(got, wantWaits) {
+				t.Fatalf("waits = %v; want %v", got, wantWaits)
 			}
-			if target.deleteBackups {
+			if target.wantsDeleteBackupsBody() {
 				for i, raw := range f.bodies() {
 					var body map[string]any
 					if err := json.Unmarshal(raw, &body); err != nil || body["delete_backups"] != true {
@@ -274,23 +378,75 @@ func TestDatabaseDelete_RefusedBackoffCapThen200(t *testing.T) {
 	}
 }
 
+func TestDatabaseDelete_MixedRetryableReasonsThen200(t *testing.T) {
+	for _, target := range allDBDeleteTargets {
+		t.Run(target.name, func(t *testing.T) {
+			clk := installFakeDeleteClock(t)
+			f := &dbDelFake{
+				onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
+					switch n {
+					case 1:
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(`{"success":false,"reason":"public_ip_operation_in_flight","message":"IP op 1"}`))
+					case 2:
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(`{"success":false,"reason":"database_delete_refused","message":"Host busy"}`))
+					case 3:
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(`{"success":false,"reason":"public_ip_operation_in_flight","message":"IP op 2"}`))
+					case 4:
+						dbDelOK(w)
+					default:
+						unexpectedExtraDelete(w, n)
+					}
+				},
+				showReply: func(int32) (int, string) {
+					return http.StatusNotFound, `{"message":"Managed Database not found"}`
+				},
+			}
+
+			resp := target.invokeDelete(t, context.Background(), f, "")
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected error: %v", resp.Diagnostics)
+			}
+			if got := atomic.LoadInt32(&f.deletes); got != 4 {
+				t.Fatalf("deletes = %d; want 4", got)
+			}
+			if got := atomic.LoadInt32(&f.shows); got != 1 {
+				t.Fatalf("shows = %d; want 1", got)
+			}
+			wantWaits := []time.Duration{
+				30 * time.Second,
+				15 * time.Second,
+				30 * time.Second,
+			}
+			if got := clk.recordedWaits(); !reflect.DeepEqual(got, wantWaits) {
+				t.Fatalf("waits = %v; want %v", got, wantWaits)
+			}
+		})
+	}
+}
+
 func TestDatabaseDelete_RetryAfterClamping(t *testing.T) {
 	for _, target := range allDBDeleteTargets {
 		t.Run(target.name, func(t *testing.T) {
-			waits, _ := installFakeDeleteClock(t)
+			clk := installFakeDeleteClock(t)
 			headers := []string{"", "0", "2", "45", "300"}
 			f := &dbDelFake{
 				onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
 					idx := int(n) - 1
-					if idx < len(headers) {
+					switch {
+					case idx < len(headers):
 						if headers[idx] != "" {
 							w.Header().Set("Retry-After", headers[idx])
 						}
 						w.WriteHeader(http.StatusConflict)
 						_, _ = w.Write([]byte(`{"success":false,"reason":"public_ip_operation_in_flight","message":"A public IP change is in flight."}`))
-						return
+					case idx == len(headers):
+						dbDelOK(w)
+					default:
+						unexpectedExtraDelete(w, n)
 					}
-					dbDelOK(w)
 				},
 				showReply: func(int32) (int, string) {
 					return http.StatusNotFound, `{"message":"Managed Database not found"}`
@@ -314,8 +470,8 @@ func TestDatabaseDelete_RetryAfterClamping(t *testing.T) {
 				45 * time.Second,  // 45s -> exact 45s
 				120 * time.Second, // 300s -> max 120s
 			}
-			if !reflect.DeepEqual(*waits, wantWaits) {
-				t.Fatalf("waits = %v; want %v", *waits, wantWaits)
+			if got := clk.recordedWaits(); !reflect.DeepEqual(got, wantWaits) {
+				t.Fatalf("waits = %v; want %v", got, wantWaits)
 			}
 		})
 	}
@@ -359,9 +515,13 @@ func TestDatabaseDelete_RefusedUntilTimeoutPreservesLastReasonAndMessage(t *test
 	for _, target := range allDBDeleteTargets {
 		for _, tc := range cases {
 			t.Run(target.name+"/"+tc.name, func(t *testing.T) {
-				waits, elapsed := installFakeDeleteClock(t)
+				clk := installFakeDeleteClock(t)
 				f := &dbDelFake{
 					onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
+						if n > tc.wantDeletes {
+							unexpectedExtraDelete(w, n)
+							return
+						}
 						if tc.retryAfter != "" {
 							w.Header().Set("Retry-After", tc.retryAfter)
 						}
@@ -398,10 +558,10 @@ func TestDatabaseDelete_RefusedUntilTimeoutPreservesLastReasonAndMessage(t *test
 				if got := atomic.LoadInt32(&f.shows); got != 0 {
 					t.Fatalf("shows = %d; want 0 (never poll GET on refused delete)", got)
 				}
-				if !reflect.DeepEqual(*waits, tc.wantWaits) {
-					t.Fatalf("waits = %v; want %v", *waits, tc.wantWaits)
+				if got := clk.recordedWaits(); !reflect.DeepEqual(got, tc.wantWaits) {
+					t.Fatalf("waits = %v; want %v", got, tc.wantWaits)
 				}
-				if got := elapsed(); got != tc.wantElapsed {
+				if got := clk.elapsed(); got != tc.wantElapsed {
 					t.Fatalf("elapsed = %v; want %v (must not oversleep past deadline)", got, tc.wantElapsed)
 				}
 			})
@@ -432,19 +592,22 @@ func TestDatabaseDelete_Repeat404IsSuccessWithoutPolling(t *testing.T) {
 	for _, target := range allDBDeleteTargets {
 		for _, tc := range cases {
 			t.Run(target.name+"/"+tc.name, func(t *testing.T) {
-				waits, _ := installFakeDeleteClock(t)
+				clk := installFakeDeleteClock(t)
 				f := &dbDelFake{
 					onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
-						if n == 1 {
+						switch n {
+						case 1:
 							if tc.retryAfter != "" {
 								w.Header().Set("Retry-After", tc.retryAfter)
 							}
 							w.WriteHeader(http.StatusConflict)
 							_, _ = fmt.Fprintf(w, `{"success":false,"reason":%q,"message":"retryable refusal"}`, tc.reason)
-							return
+						case 2:
+							w.WriteHeader(http.StatusNotFound)
+							_, _ = w.Write([]byte(`{"message":"Managed Database not found"}`))
+						default:
+							unexpectedExtraDelete(w, n)
 						}
-						w.WriteHeader(http.StatusNotFound)
-						_, _ = w.Write([]byte(`{"message":"Managed Database not found"}`))
 					},
 					showReply: func(int32) (int, string) {
 						return http.StatusOK, dbDestroyingShow
@@ -462,8 +625,8 @@ func TestDatabaseDelete_Repeat404IsSuccessWithoutPolling(t *testing.T) {
 					t.Fatalf("shows = %d; want 0 (skip GET polling when repeat DELETE returns 404)", got)
 				}
 				wantWaits := []time.Duration{tc.wantWait}
-				if !reflect.DeepEqual(*waits, wantWaits) {
-					t.Fatalf("waits = %v; want %v", *waits, wantWaits)
+				if got := clk.recordedWaits(); !reflect.DeepEqual(got, wantWaits) {
+					t.Fatalf("waits = %v; want %v", got, wantWaits)
 				}
 			})
 		}
@@ -473,9 +636,13 @@ func TestDatabaseDelete_Repeat404IsSuccessWithoutPolling(t *testing.T) {
 func TestDatabaseDelete_Initial404PreservedAsError(t *testing.T) {
 	for _, target := range allDBDeleteTargets {
 		t.Run(target.name, func(t *testing.T) {
-			waits, _ := installFakeDeleteClock(t)
+			clk := installFakeDeleteClock(t)
 			f := &dbDelFake{
-				onDelete: func(_ int32, w http.ResponseWriter, _ []byte) {
+				onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
+					if n != 1 {
+						unexpectedExtraDelete(w, n)
+						return
+					}
 					w.WriteHeader(http.StatusNotFound)
 					_, _ = w.Write([]byte(`{"message":"Managed Database not found"}`))
 				},
@@ -497,10 +664,112 @@ func TestDatabaseDelete_Initial404PreservedAsError(t *testing.T) {
 			if got := atomic.LoadInt32(&f.shows); got != 0 {
 				t.Fatalf("shows = %d; want 0", got)
 			}
-			if len(*waits) != 0 {
-				t.Fatalf("waits = %v; want none", *waits)
+			if got := clk.recordedWaits(); len(got) != 0 {
+				t.Fatalf("waits = %v; want none", got)
 			}
 		})
+	}
+}
+
+func TestDatabaseDelete_NonRetryableOnSecondAttempt(t *testing.T) {
+	cases := []struct {
+		name         string
+		firstReason  string
+		firstWait    time.Duration
+		secondStatus int
+		secondReason string
+		secondMsg    string
+	}{
+		{
+			name:         "public_ip_then_409_has_replicas",
+			firstReason:  client.ReasonPublicIPOperationInFlight,
+			firstWait:    30 * time.Second,
+			secondStatus: http.StatusConflict,
+			secondReason: "has_replicas",
+			secondMsg:    "Delete read replicas before deleting the primary database.",
+		},
+		{
+			name:         "refused_then_409_has_replicas",
+			firstReason:  client.ReasonDatabaseDeleteRefused,
+			firstWait:    15 * time.Second,
+			secondStatus: http.StatusConflict,
+			secondReason: "has_replicas",
+			secondMsg:    "Replica appeared before delete succeeded.",
+		},
+		{
+			name:         "public_ip_then_500",
+			firstReason:  client.ReasonPublicIPOperationInFlight,
+			firstWait:    30 * time.Second,
+			secondStatus: http.StatusInternalServerError,
+			secondReason: "",
+			secondMsg:    "Upstream panel failure on second attempt.",
+		},
+		{
+			name:         "refused_then_500",
+			firstReason:  client.ReasonDatabaseDeleteRefused,
+			firstWait:    15 * time.Second,
+			secondStatus: http.StatusInternalServerError,
+			secondReason: "",
+			secondMsg:    "Host daemon crashed on second attempt.",
+		},
+	}
+
+	for _, target := range allDBDeleteTargets {
+		for _, tc := range cases {
+			t.Run(target.name+"/"+tc.name, func(t *testing.T) {
+				clk := installFakeDeleteClock(t)
+				const firstMsg = "temporary refusal on attempt 1"
+				f := &dbDelFake{
+					onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
+						switch n {
+						case 1:
+							w.WriteHeader(http.StatusConflict)
+							_, _ = fmt.Fprintf(w, `{"success":false,"reason":%q,"message":%q}`, tc.firstReason, firstMsg)
+						case 2:
+							w.WriteHeader(tc.secondStatus)
+							if tc.secondReason != "" {
+								_, _ = fmt.Fprintf(w, `{"success":false,"reason":%q,"message":%q}`, tc.secondReason, tc.secondMsg)
+							} else {
+								_, _ = fmt.Fprintf(w, `{"success":false,"message":%q}`, tc.secondMsg)
+							}
+						default:
+							unexpectedExtraDelete(w, n)
+						}
+					},
+					showReply: func(int32) (int, string) {
+						return http.StatusOK, dbDestroyingShow
+					},
+				}
+
+				resp := target.invokeDelete(t, context.Background(), f, "")
+				if !resp.Diagnostics.HasError() {
+					t.Fatal("expected error diagnostic on non-retryable second attempt, got none")
+				}
+				detail := resp.Diagnostics.Errors()[0].Detail()
+				if !strings.Contains(detail, tc.secondMsg) {
+					t.Errorf("diagnostic detail %q missing second attempt message %q", detail, tc.secondMsg)
+				}
+				if tc.secondReason != "" {
+					wantReason := "(reason: " + tc.secondReason + ")"
+					if !strings.Contains(detail, wantReason) {
+						t.Errorf("diagnostic detail %q missing %q", detail, wantReason)
+					}
+				}
+				if strings.Contains(detail, firstMsg) {
+					t.Errorf("diagnostic detail %q leaked first attempt message %q", detail, firstMsg)
+				}
+				if got := atomic.LoadInt32(&f.deletes); got != 2 {
+					t.Fatalf("deletes = %d; want 2", got)
+				}
+				if got := atomic.LoadInt32(&f.shows); got != 0 {
+					t.Fatalf("shows = %d; want 0", got)
+				}
+				wantWaits := []time.Duration{tc.firstWait}
+				if got := clk.recordedWaits(); !reflect.DeepEqual(got, wantWaits) {
+					t.Fatalf("waits = %v; want %v", got, wantWaits)
+				}
+			})
+		}
 	}
 }
 
@@ -509,15 +778,18 @@ func TestDatabaseDelete_ContextCancelDuringWaitStopsImmediately(t *testing.T) {
 		name       string
 		reason     string
 		retryAfter string
+		message    string
 	}{
 		{
 			name:       "public_ip_operation_in_flight",
 			reason:     client.ReasonPublicIPOperationInFlight,
 			retryAfter: "120",
+			message:    "public IP detach running on node",
 		},
 		{
-			name:   "database_delete_refused",
-			reason: client.ReasonDatabaseDeleteRefused,
+			name:    "database_delete_refused",
+			reason:  client.ReasonDatabaseDeleteRefused,
+			message: "host refused database delete while busy",
 		},
 	}
 
@@ -532,12 +804,16 @@ func TestDatabaseDelete_ContextCancelDuringWaitStopsImmediately(t *testing.T) {
 				firstAttempt := make(chan struct{})
 				var once sync.Once
 				f := &dbDelFake{
-					onDelete: func(_ int32, w http.ResponseWriter, _ []byte) {
+					onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
+						if n != 1 {
+							unexpectedExtraDelete(w, n)
+							return
+						}
 						if tc.retryAfter != "" {
 							w.Header().Set("Retry-After", tc.retryAfter)
 						}
 						w.WriteHeader(http.StatusConflict)
-						_, _ = fmt.Fprintf(w, `{"success":false,"reason":%q,"message":"waiting on host"}`, tc.reason)
+						_, _ = fmt.Fprintf(w, `{"success":false,"reason":%q,"message":%q}`, tc.reason, tc.message)
 						once.Do(func() { close(firstAttempt) })
 					},
 					showReply: func(int32) (int, string) {
@@ -561,8 +837,11 @@ func TestDatabaseDelete_ContextCancelDuringWaitStopsImmediately(t *testing.T) {
 				if !resp.Diagnostics.HasError() {
 					t.Fatal("expected context cancellation diagnostic, got none")
 				}
-				if detail := resp.Diagnostics.Errors()[0].Detail(); !strings.Contains(detail, context.Canceled.Error()) {
-					t.Errorf("diagnostic detail %q missing context canceled", detail)
+				detail := resp.Diagnostics.Errors()[0].Detail()
+				for _, want := range []string{context.Canceled.Error(), tc.message, "(reason: " + tc.reason + ")"} {
+					if !strings.Contains(detail, want) {
+						t.Errorf("diagnostic detail %q missing %q", detail, want)
+					}
 				}
 				if got := atomic.LoadInt32(&f.deletes); got != 1 {
 					t.Fatalf("deletes = %d; want 1 (no further HTTP calls after cancel)", got)
@@ -623,9 +902,13 @@ func TestDatabaseDelete_NonRetryableStatusesFailImmediately(t *testing.T) {
 	for _, target := range allDBDeleteTargets {
 		for _, tc := range cases {
 			t.Run(target.name+"/"+tc.name, func(t *testing.T) {
-				waits, _ := installFakeDeleteClock(t)
+				clk := installFakeDeleteClock(t)
 				f := &dbDelFake{
-					onDelete: func(_ int32, w http.ResponseWriter, _ []byte) {
+					onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
+						if n != 1 {
+							unexpectedExtraDelete(w, n)
+							return
+						}
 						w.WriteHeader(tc.status)
 						if tc.reason != "" {
 							_, _ = fmt.Fprintf(w, `{"success":false,"reason":%q,"message":%q}`, tc.reason, tc.message)
@@ -658,19 +941,220 @@ func TestDatabaseDelete_NonRetryableStatusesFailImmediately(t *testing.T) {
 				if got := atomic.LoadInt32(&f.shows); got != 0 {
 					t.Fatalf("shows = %d; want 0 (zero GET polls)", got)
 				}
-				if len(*waits) != 0 {
-					t.Fatalf("waits = %v; want zero waits", *waits)
+				if got := clk.recordedWaits(); len(got) != 0 {
+					t.Fatalf("waits = %v; want zero waits", got)
 				}
 			})
 		}
 	}
 }
 
-func TestDeleteDatabaseWithRetry_ZeroTimeoutFallsBackToTenMinutes(t *testing.T) {
-	waits, elapsed := installFakeDeleteClock(t)
+func TestDatabaseDelete_PollUsesRemainingTimeoutBudget(t *testing.T) {
+	for _, target := range allDBDeleteTargets {
+		t.Run(target.name, func(t *testing.T) {
+			clk := installFakeDeleteClock(t)
+			f := &dbDelFake{
+				onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
+					switch n {
+					case 1:
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(`{"success":false,"reason":"database_delete_refused","message":"Host busy"}`))
+					case 2:
+						dbDelOK(w)
+					default:
+						unexpectedExtraDelete(w, n)
+					}
+				},
+				showReply: func(int32) (int, string) {
+					return http.StatusOK, dbDestroyingShow
+				},
+			}
+
+			// 15s consumed by the retry wait leaves ~200ms for GET polling.
+			// If Delete passed the full 15.2s timeout to waiter.WaitFor, this
+			// would exceed the 2s real-wall assertion.
+			start := time.Now()
+			resp := target.invokeDelete(t, context.Background(), f, "15200ms")
+			wall := time.Since(start)
+
+			if !resp.Diagnostics.HasError() {
+				t.Fatal("expected poll timeout error when GET stays destroying, got none")
+			}
+			if wall > 2*time.Second {
+				t.Fatalf("poll took %v wall time; expected ~200ms remaining budget (not full 15.2s)", wall)
+			}
+			if got := atomic.LoadInt32(&f.deletes); got != 2 {
+				t.Fatalf("deletes = %d; want 2", got)
+			}
+			if got := atomic.LoadInt32(&f.shows); got < 1 {
+				t.Fatalf("shows = %d; want at least 1 poll", got)
+			}
+			wantWaits := []time.Duration{15 * time.Second}
+			if got := clk.recordedWaits(); !reflect.DeepEqual(got, wantWaits) {
+				t.Fatalf("waits = %v; want %v", got, wantWaits)
+			}
+		})
+	}
+}
+
+func TestDatabaseDelete_NonPositiveRemainingPollTimeoutClampsToOneNanosecond(t *testing.T) {
+	for _, target := range allDBDeleteTargets {
+		t.Run(target.name, func(t *testing.T) {
+			clk := installFakeDeleteClock(t)
+			f := &dbDelFake{
+				onDelete: func(n int32, w http.ResponseWriter, _ []byte) {
+					if n != 1 {
+						unexpectedExtraDelete(w, n)
+						return
+					}
+					// Simulate a slow DELETE that answered 200 after the delete
+					// deadline already passed so remaining <= 0.
+					clk.advance(3 * time.Minute)
+					dbDelOK(w)
+				},
+				showReply: func(int32) (int, string) {
+					return http.StatusOK, dbDestroyingShow
+				},
+			}
+
+			// Guard the parent ctx so a broken clamp (passing <= 0 to waiter.WaitFor,
+			// which disables the waiter timeout) fails via context.DeadlineExceeded
+			// with many polls rather than hanging the whole test run.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+
+			start := time.Now()
+			resp := target.invokeDelete(t, ctx, f, "2m")
+			wall := time.Since(start)
+
+			if !resp.Diagnostics.HasError() {
+				t.Fatal("expected poll timeout error when remaining <= 0 and GET returns destroying")
+			}
+			if wall > time.Second {
+				t.Fatalf("poll took %v; remaining <= 0 must clamp to 1ns instead of disabling waiter timeout", wall)
+			}
+			if got := atomic.LoadInt32(&f.deletes); got != 1 {
+				t.Fatalf("deletes = %d; want 1", got)
+			}
+			if got := atomic.LoadInt32(&f.shows); got != 1 {
+				t.Fatalf("shows = %d; want exactly 1 immediate poll before deadline expiry", got)
+			}
+		})
+	}
+}
+
+func TestDeleteDatabaseWithRetry_ReturnsRemainingPollBudget(t *testing.T) {
+	clk := installFakeDeleteClock(t)
 	attempts := 0
+	alreadyGone, remaining, err := deleteDatabaseWithRetry(context.Background(), 60*time.Second, func() error {
+		attempts++
+		switch attempts {
+		case 1:
+			return &client.APIError{
+				Status:  http.StatusConflict,
+				Reason:  client.ReasonDatabaseDeleteRefused,
+				Message: "host busy",
+			}
+		case 2:
+			return nil
+		default:
+			return errors.New("unexpected extra delete call")
+		}
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if alreadyGone {
+		t.Fatal("alreadyGone = true; want false")
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d; want 2", attempts)
+	}
+	if remaining != 45*time.Second {
+		t.Fatalf("remaining = %v; want 45s", remaining)
+	}
+	wantWaits := []time.Duration{15 * time.Second}
+	if got := clk.recordedWaits(); !reflect.DeepEqual(got, wantWaits) {
+		t.Fatalf("waits = %v; want %v", got, wantWaits)
+	}
+}
+
+func TestDeleteDatabaseWithRetry_RealSleepCancelsImmediately(t *testing.T) {
+	cases := []struct {
+		name       string
+		reason     string
+		retryAfter time.Duration
+		message    string
+	}{
+		{
+			name:       "public_ip_operation_in_flight",
+			reason:     client.ReasonPublicIPOperationInFlight,
+			retryAfter: 120 * time.Second,
+			message:    "public IP operation in flight",
+		},
+		{
+			name:    "database_delete_refused",
+			reason:  client.ReasonDatabaseDeleteRefused,
+			message: "host refused delete",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Real sleepDatabaseDelete (databaseDeleteSleep == nil).
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			attempts := 0
+			start := time.Now()
+			alreadyGone, _, err := deleteDatabaseWithRetry(ctx, 5*time.Minute, func() error {
+				attempts++
+				if attempts > 1 {
+					return errors.New("unexpected extra delete call after cancel")
+				}
+				go func() {
+					time.Sleep(10 * time.Millisecond)
+					cancel()
+				}()
+				return &client.APIError{
+					Status:     http.StatusConflict,
+					Reason:     tc.reason,
+					Message:    tc.message,
+					RetryAfter: tc.retryAfter,
+				}
+			})
+			elapsed := time.Since(start)
+
+			if elapsed > time.Second {
+				t.Fatalf("deleteDatabaseWithRetry took %v after cancel; want prompt return", elapsed)
+			}
+			if alreadyGone {
+				t.Fatal("alreadyGone = true; want false")
+			}
+			if attempts != 1 {
+				t.Fatalf("attempts = %d; want 1", attempts)
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v; want errors.Is(err, context.Canceled)", err)
+			}
+			for _, want := range []string{tc.message, "(reason: " + tc.reason + ")"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %q; missing %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestDeleteDatabaseWithRetry_ZeroTimeoutFallsBackToDefaultDeleteTimeout(t *testing.T) {
+	clk := installFakeDeleteClock(t)
+	attempts := 0
+	const wantAttempts = 15 // 30m default / 2m wait = 14 waits + final attempt at 28m
 	alreadyGone, _, err := deleteDatabaseWithRetry(context.Background(), 0, func() error {
 		attempts++
+		if attempts > wantAttempts {
+			return errors.New("unexpected extra delete call past defaultDeleteTimeout")
+		}
 		return &client.APIError{
 			Status:     http.StatusConflict,
 			Reason:     client.ReasonPublicIPOperationInFlight,
@@ -685,21 +1169,49 @@ func TestDeleteDatabaseWithRetry_ZeroTimeoutFallsBackToTenMinutes(t *testing.T) 
 	if !errors.As(err, &apiErr) || apiErr.Reason != client.ReasonPublicIPOperationInFlight {
 		t.Fatalf("err = %v; want APIError with reason %s", err, client.ReasonPublicIPOperationInFlight)
 	}
-	// With a 10m (600s) default deadline and 120s waits:
-	// T=0 -> +120s (120) -> +120s (240) -> +120s (360) -> +120s (480) -> next 120s hits 600s deadline and stops.
-	wantWaits := []time.Duration{
-		120 * time.Second,
-		120 * time.Second,
-		120 * time.Second,
-		120 * time.Second,
+	// With defaultDeleteTimeout (30m) and 120s waits:
+	// 14 waits advance T from 0m to 28m; on attempt 15, 28m+2m == 30m hits deadline and stops.
+	if attempts != wantAttempts {
+		t.Fatalf("attempts = %d; want %d", attempts, wantAttempts)
 	}
-	if attempts != 5 {
-		t.Fatalf("attempts = %d; want 5", attempts)
+	waits := clk.recordedWaits()
+	if len(waits) != wantAttempts-1 {
+		t.Fatalf("len(waits) = %d; want %d", len(waits), wantAttempts-1)
 	}
-	if !reflect.DeepEqual(*waits, wantWaits) {
-		t.Fatalf("waits = %v; want %v", *waits, wantWaits)
+	for i, w := range waits {
+		if w != 120*time.Second {
+			t.Fatalf("waits[%d] = %v; want 120s", i, w)
+		}
 	}
-	if got := elapsed(); got != 8*time.Minute {
-		t.Fatalf("elapsed = %v; want 8m", got)
+	if got := clk.elapsed(); got != 28*time.Minute {
+		t.Fatalf("elapsed = %v; want 28m", got)
+	}
+}
+
+func TestDatabaseDelete_SchemaDocumentsTimeoutsDeletePublicIPGuidance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  resource.Resource
+	}{
+		{"iaas_managed_database", NewManagedDatabaseResource()},
+		{"iaas_db_replica", NewDBReplicaResource()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sresp resource.SchemaResponse
+			tc.res.Schema(context.Background(), resource.SchemaRequest{}, &sresp)
+			blk, ok := sresp.Schema.Blocks["timeouts"].(schema.SingleNestedBlock)
+			if !ok {
+				t.Fatalf("timeouts block missing or unexpected type %T", sresp.Schema.Blocks["timeouts"])
+			}
+			delAttr, ok := blk.Attributes["delete"].(schema.StringAttribute)
+			if !ok {
+				t.Fatalf("timeouts.delete attribute missing or unexpected type %T", blk.Attributes["delete"])
+			}
+			for _, want := range []string{"2m", "public_ip_operation_in_flight", "Retry-After: 120"} {
+				if !strings.Contains(delAttr.Description, want) {
+					t.Errorf("timeouts.delete description %q missing %q", delAttr.Description, want)
+				}
+			}
+		})
 	}
 }

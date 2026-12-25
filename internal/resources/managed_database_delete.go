@@ -3,17 +3,16 @@ package resources
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/hypervisor-io/terraform-provider-iaas/client"
 )
 
 const (
-	// defaultDatabaseDeleteTimeout is the fallback delete timeout when a caller
-	// does not supply a positive timeout from its timeouts block.
-	defaultDatabaseDeleteTimeout = 10 * time.Minute
-
 	// Bounds for 409 public_ip_operation_in_flight waits (Retry-After header).
 	dbDeletePublicIPDefaultWait = 30 * time.Second
 	dbDeletePublicIPMinWait     = 5 * time.Second
@@ -68,14 +67,14 @@ func publicIPInFlightWait(retryAfter time.Duration) time.Duration {
 	return retryAfter
 }
 
-func databaseDeleteRetryWait(err error, refusedBackoff *time.Duration) (time.Duration, bool) {
+func databaseDeleteRetryWait(err error, refusedBackoff *time.Duration) (time.Duration, string, bool) {
 	var apiErr *client.APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusConflict {
-		return 0, false
+		return 0, "", false
 	}
 	switch apiErr.Reason {
 	case client.ReasonPublicIPOperationInFlight:
-		return publicIPInFlightWait(apiErr.RetryAfter), true
+		return publicIPInFlightWait(apiErr.RetryAfter), apiErr.Reason, true
 	case client.ReasonDatabaseDeleteRefused:
 		wait := *refusedBackoff
 		next := wait * 2
@@ -83,14 +82,30 @@ func databaseDeleteRetryWait(err error, refusedBackoff *time.Duration) (time.Dur
 			next = dbDeleteRefusedMaxWait
 		}
 		*refusedBackoff = next
-		return wait, true
+		return wait, apiErr.Reason, true
 	default:
-		return 0, false
+		return 0, "", false
 	}
 }
 
+// formatDatabaseDeleteWaitCancelError wraps sleepErr (preserving errors.Is for
+// context.Canceled / context.DeadlineExceeded) while attaching the panel's last
+// refusal message and reason as plain text so tfdiag.FromErr keeps both the
+// cancellation and the panel context in the diagnostic.
+func formatDatabaseDeleteWaitCancelError(sleepErr, lastErr error) error {
+	var apiErr *client.APIError
+	if errors.As(lastErr, &apiErr) {
+		if apiErr.RequestID != "" {
+			return fmt.Errorf("%w (last panel reply: %s (reason: %s, request id: %s))", sleepErr, apiErr.Message, apiErr.Reason, apiErr.RequestID)
+		}
+		return fmt.Errorf("%w (last panel reply: %s (reason: %s))", sleepErr, apiErr.Message, apiErr.Reason)
+	}
+	return sleepErr
+}
+
 // deleteDatabaseWithRetry invokes deleteFn (DELETE /api/database/{id}) and
-// repeats the two temporary 409 refusals within timeout:
+// repeats the two temporary 409 refusals within timeout (falling back to
+// defaultDeleteTimeout when timeout <= 0):
 //   - 409 public_ip_operation_in_flight: wait Retry-After (default 30s when
 //     missing or <= 0, clamped to [5s, 120s]).
 //   - 409 database_delete_refused: exponential backoff starting at 15s and
@@ -104,7 +119,7 @@ func databaseDeleteRetryWait(err error, refusedBackoff *time.Duration) (time.Dur
 // the panel's last reason and message.
 func deleteDatabaseWithRetry(ctx context.Context, timeout time.Duration, deleteFn func() error) (alreadyGone bool, remaining time.Duration, err error) {
 	if timeout <= 0 {
-		timeout = defaultDatabaseDeleteTimeout
+		timeout = defaultDeleteTimeout
 	}
 	deadline := nowDatabaseDelete().Add(timeout)
 	refusedBackoff := dbDeleteRefusedInitialWait
@@ -119,7 +134,7 @@ func deleteDatabaseWithRetry(ctx context.Context, timeout time.Duration, deleteF
 			return true, 0, nil
 		}
 
-		wait, retryable := databaseDeleteRetryWait(err, &refusedBackoff)
+		wait, reason, retryable := databaseDeleteRetryWait(err, &refusedBackoff)
 		if !retryable {
 			return false, 0, err
 		}
@@ -128,8 +143,12 @@ func deleteDatabaseWithRetry(ctx context.Context, timeout time.Duration, deleteF
 		if !now.Add(wait).Before(deadline) {
 			return false, 0, err
 		}
+		tflog.Info(ctx, "waiting before retrying managed database delete", map[string]any{
+			"reason": reason,
+			"wait":   wait.String(),
+		})
 		if sleepErr := sleepDatabaseDelete(ctx, wait); sleepErr != nil {
-			return false, 0, sleepErr
+			return false, 0, formatDatabaseDeleteWaitCancelError(sleepErr, err)
 		}
 		retried = true
 	}
