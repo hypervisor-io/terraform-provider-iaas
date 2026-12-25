@@ -12,6 +12,16 @@ import (
 	"github.com/hypervisor-io/terraform-provider-iaas/client"
 )
 
+// databaseDeleteTimeoutDescription extends the terraform-plugin-framework-timeouts
+// default delete description with retry-on-409 guidance.
+const databaseDeleteTimeoutDescription = `A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) ` +
+	`consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are ` +
+	`"s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is ` +
+	`only applicable if changes are saved into state before the destroy operation occurs. ` +
+	`Defaults to 30m. Keep this greater than 2m when deleting right after a public address ` +
+	`change: the panel answers 409 public_ip_operation_in_flight with Retry-After: 120 ` +
+	`and the provider waits out the named Retry-After before retrying.`
+
 const (
 	// Bounds for 409 public_ip_operation_in_flight waits (Retry-After header).
 	dbDeletePublicIPDefaultWait = 30 * time.Second
@@ -26,8 +36,9 @@ const (
 
 // Test seams: nil in production.
 var (
-	databaseDeleteNow   func() time.Time
-	databaseDeleteSleep func(ctx context.Context, d time.Duration) error
+	databaseDeleteNow       func() time.Time
+	databaseDeleteSleep     func(ctx context.Context, d time.Duration) error
+	databaseDeleteWaitStart func(d time.Duration)
 )
 
 func nowDatabaseDelete() time.Time {
@@ -46,6 +57,9 @@ func sleepDatabaseDelete(ctx context.Context, d time.Duration) error {
 	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
+	if databaseDeleteWaitStart != nil {
+		databaseDeleteWaitStart(d)
+	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -90,17 +104,18 @@ func databaseDeleteRetryWait(err error, refusedBackoff *time.Duration) (time.Dur
 
 // formatDatabaseDeleteWaitCancelError wraps sleepErr (preserving errors.Is for
 // context.Canceled / context.DeadlineExceeded) while attaching the panel's last
-// refusal message and reason as plain text so tfdiag.FromErr keeps both the
-// cancellation and the panel context in the diagnostic.
+// refusal message, reason, and optional request_id as plain text so
+// tfdiag.FromErr keeps both the cancellation and the panel context.
 func formatDatabaseDeleteWaitCancelError(sleepErr, lastErr error) error {
 	var apiErr *client.APIError
-	if errors.As(lastErr, &apiErr) {
-		if apiErr.RequestID != "" {
-			return fmt.Errorf("%w (last panel reply: %s (reason: %s, request id: %s))", sleepErr, apiErr.Message, apiErr.Reason, apiErr.RequestID)
-		}
-		return fmt.Errorf("%w (last panel reply: %s (reason: %s))", sleepErr, apiErr.Message, apiErr.Reason)
+	if !errors.As(lastErr, &apiErr) {
+		return sleepErr
 	}
-	return sleepErr
+	reqPart := ""
+	if apiErr.RequestID != "" {
+		reqPart = fmt.Sprintf(" (request_id=%s)", apiErr.RequestID)
+	}
+	return fmt.Errorf("%w (last panel reply: %s (reason: %s)%s)", sleepErr, apiErr.Message, apiErr.Reason, reqPart)
 }
 
 // deleteDatabaseWithRetry invokes deleteFn (DELETE /api/database/{id}) and

@@ -467,13 +467,10 @@ func (r *managedDatabaseResource) Schema(ctx context.Context, _ resource.SchemaR
 		},
 		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
-				Create: true,
-				Update: true,
-				Delete: true,
-				DeleteDescription: "A string that can be parsed as a duration (for example \"30m\"), " +
-					"default 30m. Keep this greater than 2m when deleting right after a public address " +
-					"change: the panel answers 409 public_ip_operation_in_flight with Retry-After: 120 " +
-					"and the provider waits out the named Retry-After before retrying.",
+				Create:            true,
+				Update:            true,
+				Delete:            true,
+				DeleteDescription: databaseDeleteTimeoutDescription,
 			}),
 		},
 	}
