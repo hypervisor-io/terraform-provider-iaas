@@ -571,6 +571,56 @@ resource "iaas_desktop" "test" {
 	}
 }
 
+// TestUnitDesktop_retryWithoutReset proves the retry trigger without
+// retry_reset sends reset:false (the contract body is {reset}).
+func TestUnitDesktop_retryWithoutReset(t *testing.T) {
+	ensureTFBinary(t)
+	t.Setenv("IAAS_DESKTOP_POLL_INTERVAL", "1ms")
+
+	srv := acctest.NewMockServer(t)
+	m := newDesktopMock()
+	m.register(t, srv, "")
+
+	providerCfg := acctest.ProviderConfig(srv.Endpoint())
+	createCfg := providerCfg + `
+resource "iaas_desktop" "test" {
+  instance_id = "` + desktopInstanceID + `"
+  mode        = "managed"
+  user        = "new"
+  username    = "anna"
+}
+`
+	retryCfg := providerCfg + `
+resource "iaas_desktop" "test" {
+  instance_id = "` + desktopInstanceID + `"
+  mode        = "managed"
+  user        = "new"
+  username    = "anna"
+  retry_setup = "retry-plain"
+}
+`
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: acctest.Factories,
+		Steps: []resource.TestStep{
+			{Config: createCfg},
+			{
+				Config: retryCfg,
+				Check:  resource.TestCheckResourceAttr("iaas_desktop.test", "state", "ready"),
+			},
+		},
+	})
+
+	retries := srv.Requests("POST", desktopPath+"/retry")
+	if len(retries) != 1 {
+		t.Fatalf("expected 1 retry POST, got %d", len(retries))
+	}
+	var body map[string]any
+	_ = json.Unmarshal(retries[0].Body, &body)
+	if v, ok := body["reset"].(bool); !ok || v {
+		t.Errorf("retry body = %v; want reset:false", body)
+	}
+}
+
 // TestUnitDesktop_attentionIsTerminal proves the waiter treats state
 // "attention" as a terminal failure carrying the platform's notice and the
 // needs_reset hint.
