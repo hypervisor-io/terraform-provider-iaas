@@ -78,13 +78,15 @@ variable "db_backup_s3_secret_key" {
 
 ### Optional
 
-- `database_ids` (Set of String) UUIDs of the managed databases attached to this backup policy, as an order-independent set. Adding an id attaches that database to the policy (dispatches a slave job to configure the backup agent); removing it detaches. Each database may be attached to at most one backup policy.
+- `confirm_restart` (Boolean) Set to true to confirm the one-time database server restart when attaching or detaching a database turns point-in-time recovery on or off (restarting cuts active connections), and when destroying a policy that still has databases attached (apply confirm_restart = true before destroy so it is saved in state). Checked before creating a policy with pitr_enabled = true and database_ids set so the policy is not created without consent. Defaults to false and is never sent silently. Not returned by the API.
+- `database_ids` (Set of String) UUIDs of the managed databases attached to this backup policy, as an order-independent set. Adding an id attaches that database to the policy (dispatches a slave job to configure the backup agent); removing it detaches. Each database may be attached to at most one backup policy. When attaching or detaching turns point-in-time recovery on or off, confirm_restart must be true or the API refuses with HTTP 409 restart_confirmation_required.
 - `encryption_enabled` (Boolean) Whether backup files are encrypted at rest using a server-generated AES-256 key. The encryption key itself is not exposed via the API. Default false.
 - `full_backup_day` (Number) Day of the week (0=Sunday … 6=Saturday) for weekly full backups. Required when full_backup_frequency is "weekly"; ignored for "daily".
-- `pitr_enabled` (Boolean) Whether point-in-time recovery (PITR) is enabled. When true, WAL/binlog archives are streamed to S3. Default false.
+- `pitr_enabled` (Boolean) Whether point-in-time recovery (PITR) is enabled. When true, PostgreSQL sends its WAL to S3 continuously; MySQL and MariaDB send their binary logs only with each incremental backup, so they can be restored up to the last incremental backup, and with incremental_frequency "none" only to the backups themselves. Default false.
 - `s3_path_prefix` (String) Optional path prefix inside the bucket (e.g. "backups/prod"). Updatable in place.
 
 ### Read-Only
 
 - `id` (String) UUID of the backup policy, assigned by the API.
+- `pitr_warning` (String) A note from the panel about what point-in-time recovery cannot do with these settings (pitr_enabled with incremental_frequency "none": a MySQL or MariaDB database can be restored only up to its last full backup). Null when there is nothing to say, or when the panel does not report it.
 - `status` (String) Current policy status: "active", "error", etc. Server-mutable; read on every refresh.

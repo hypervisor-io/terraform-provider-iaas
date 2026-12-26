@@ -6,7 +6,9 @@
 # IMPORTANT - only suffix-free parameters are supported via Terraform.
 # Memory-size parameters (innodb_buffer_pool_size, innodb_log_file_size,
 # innodb_redo_log_capacity, max_allowed_packet, tmp_table_size,
-# max_heap_table_size for MySQL/MariaDB; shared_buffers, effective_cache_size,
+# max_heap_table_size for MySQL; innodb_buffer_pool_size,
+# innodb_log_file_size, max_allowed_packet, tmp_table_size,
+# max_heap_table_size for MariaDB; shared_buffers, effective_cache_size,
 # work_mem, maintenance_work_mem, wal_buffers, max_wal_size for PostgreSQL)
 # receive a non-idempotent unit suffix from the server on every write and
 # cannot be managed here - set them via the control panel instead.
@@ -18,7 +20,7 @@
 #   as a Terraform attribute; planned for a future iaas_managed_database update).
 resource "iaas_db_parameter_group" "mysql_custom" {
   name   = "app-mysql-params"
-  engine = "mysql" # mysql | mariadb | postgresql
+  engine = "mysql" # mysql | mariadb | postgresql | valkey | redis
 
   # Only suffix-free parameters here. Memory-size params (e.g.
   # innodb_buffer_pool_size) must be set via the control panel.

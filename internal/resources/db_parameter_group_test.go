@@ -58,10 +58,16 @@ resource "iaas_db_parameter_group" "test" {
 //
 // Suffix map (sourced from Master config/managed_database_parameters.php):
 //
-//	mysql/mariadb:
+//	mysql:
 //	  innodb_buffer_pool_size  → "M"
 //	  innodb_log_file_size     → "M"
 //	  innodb_redo_log_capacity → "G"
+//	  max_allowed_packet       → "M"
+//	  tmp_table_size           → "M"
+//	  max_heap_table_size      → "M"
+//	mariadb:
+//	  innodb_buffer_pool_size  → "M"
+//	  innodb_log_file_size     → "M"
 //	  max_allowed_packet       → "M"
 //	  tmp_table_size           → "M"
 //	  max_heap_table_size      → "M"
@@ -93,12 +99,11 @@ var mockSuffixes = map[string]map[string]string{
 		"max_heap_table_size":      "M",
 	},
 	"mariadb": {
-		"innodb_buffer_pool_size":  "M",
-		"innodb_log_file_size":     "M",
-		"innodb_redo_log_capacity": "G",
-		"max_allowed_packet":       "M",
-		"tmp_table_size":           "M",
-		"max_heap_table_size":      "M",
+		"innodb_buffer_pool_size": "M",
+		"innodb_log_file_size":    "M",
+		"max_allowed_packet":      "M",
+		"tmp_table_size":          "M",
+		"max_heap_table_size":     "M",
 	},
 	"postgresql": {
 		"shared_buffers":       "MB",

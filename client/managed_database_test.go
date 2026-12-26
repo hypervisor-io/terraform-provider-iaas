@@ -507,6 +507,29 @@ func TestRetryManagedDatabase_EmptyID(t *testing.T) {
 	}
 }
 
+func TestRetryManagedDatabaseWithOptions_Passthrough(t *testing.T) {
+	var seen []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		seen = append(seen, body)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"success":true,"message":"ok"}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL+"/api", "tok", 10*time.Second, false)
+	if err := c.RetryManagedDatabaseWithOptions(context.Background(), "db-1", false); err != nil {
+		t.Fatalf("RetryManagedDatabaseWithOptions(false): %v", err)
+	}
+	if err := c.RetryManagedDatabaseWithOptions(context.Background(), "db-1", true); err != nil {
+		t.Fatalf("RetryManagedDatabaseWithOptions(true): %v", err)
+	}
+	if len(seen) != 2 || seen[0]["confirm_data_loss"] != false || seen[1]["confirm_data_loss"] != true {
+		t.Fatalf("unexpected bodies: %#v", seen)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // AcknowledgeManagedDatabaseError
 // ---------------------------------------------------------------------------

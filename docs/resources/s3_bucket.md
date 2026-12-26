@@ -3,12 +3,12 @@
 page_title: "iaas_s3_bucket Resource - iaas"
 subcategory: ""
 description: |-
-  Manages an S3-compatible object storage bucket. The bucket name, plan and server are fixed at creation (changing any forces a new resource). The default access control (ACL) is set in place. A dedicated access_key/secret_key pair is generated for the bucket at creation and returned on every read (the bucket secret is re-readable, unlike a standalone access key whose secret is shown only once). Standalone access keys can be attached to the bucket with a permission via the attached_keys set; the permission is changed in place. Object-storage operations are not billing-gated at the route level, but a Cloud Service billing record is created for the bucket.
+  Manages an S3-compatible object storage bucket. The bucket name, plan and server are fixed at creation (changing any forces a new resource). The default access control (ACL) is set in place. A dedicated access_key/secret_key pair is generated for the bucket at creation and returned on every read (the bucket secret is re-readable, unlike a standalone access key whose secret is shown only once). Standalone access keys can be attached to the bucket with a permission via the attached_keys set; the permission is changed in place. Object-storage operations are not billing-gated at the route level, but a Cloud Service billing record is created for the bucket. A bucket that holds backups of deleted databases is not deleted (HTTP 409 needed_by_backups): delete those backups first.
 ---
 
 # iaas_s3_bucket (Resource)
 
-Manages an S3-compatible object storage bucket. The bucket name, plan and server are fixed at creation (changing any forces a new resource). The default access control (ACL) is set in place. A dedicated access_key/secret_key pair is generated for the bucket at creation and returned on every read (the bucket secret is re-readable, unlike a standalone access key whose secret is shown only once). Standalone access keys can be attached to the bucket with a permission via the attached_keys set; the permission is changed in place. Object-storage operations are not billing-gated at the route level, but a Cloud Service billing record is created for the bucket.
+Manages an S3-compatible object storage bucket. The bucket name, plan and server are fixed at creation (changing any forces a new resource). The default access control (ACL) is set in place. A dedicated access_key/secret_key pair is generated for the bucket at creation and returned on every read (the bucket secret is re-readable, unlike a standalone access key whose secret is shown only once). Standalone access keys can be attached to the bucket with a permission via the attached_keys set; the permission is changed in place. Object-storage operations are not billing-gated at the route level, but a Cloud Service billing record is created for the bucket. A bucket that holds backups of deleted databases is not deleted (HTTP 409 needed_by_backups): delete those backups first.
 
 ## Example Usage
 
@@ -44,6 +44,12 @@ output "bucket_endpoint" {
   value = iaas_s3_bucket.assets.endpoint
 }
 
+# false when the storage server measures no traffic (bandwidth is unmetered);
+# null on panels that do not report it.
+output "bucket_bandwidth_metered" {
+  value = iaas_s3_bucket.assets.bandwidth_metered
+}
+
 output "bucket_access_key" {
   value = iaas_s3_bucket.assets.access_key
 }
@@ -72,8 +78,9 @@ output "bucket_secret_key" {
 ### Read-Only
 
 - `access_key` (String) The bucket's own auto-generated access key id. Assigned at creation and stable thereafter.
-- `bandwidth` (Number) Monthly bandwidth allowance in bytes, derived from the plan. Stable after create.
-- `endpoint` (String) S3 endpoint URL of the bucket's server. Server-derived; stable after create.
+- `bandwidth` (Number) Monthly bandwidth allowance in bytes, derived from the plan. Stable after create. Not measured or enforced when bandwidth_metered is false.
+- `bandwidth_metered` (Boolean) Whether the bucket's storage server measures traffic. false means bandwidth is unmetered: the bandwidth allowance is not measured or enforced. Null when the panel does not report it (an older panel).
+- `endpoint` (String) S3 endpoint URL your S3 tools use for this bucket (the customer address of the storage server). Server-derived; an administrator can change the address, and the next refresh picks it up.
 - `id` (String) UUID of the bucket, assigned by the API.
 - `quota` (Number) Storage quota in bytes, derived from the plan. Stable after create.
 - `secret_key` (String, Sensitive) The bucket's own auto-generated secret key. Returned on every read (the bucket SHOW endpoint re-exposes it), so it stays populated. Marked sensitive.
