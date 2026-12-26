@@ -27,6 +27,10 @@ type MicrovmTerminalRequest struct {
 	Mode       string // "writer" or "viewer"
 	Session    string // "" = the API default (main)
 	TTLSeconds int    // 0 = the API default (300)
+	// NeutralPath asks for the neutral gateway path (/_terminal/v1) in the answer's url (TERMINAL-PATH-351). The API
+	// then returns it only for a sandbox whose host serves it, otherwise the older path; a caller that opens url as
+	// returned works with either. false = the older path, which every earlier client accepts.
+	NeutralPath bool
 }
 
 // MintMicrovmTerminal mints a terminal token for the sandbox and returns the answer object: url (the node
@@ -45,6 +49,9 @@ func (c *Client) MintMicrovmTerminal(ctx context.Context, id string, req Microvm
 	}
 	if req.TTLSeconds != 0 {
 		body["ttl_seconds"] = req.TTLSeconds
+	}
+	if req.NeutralPath {
+		body["neutral_path"] = true
 	}
 	out, err := c.doItem(ctx, "POST", microvm(id)+"/terminal", body, "")
 	if err != nil {

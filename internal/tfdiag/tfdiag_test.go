@@ -19,6 +19,8 @@ func TestFromErr_BusyAndDatabaseReasons(t *testing.T) {
 		{client.ReasonConcurrentUpdateRetry, 409, "safe to run the same command again"},
 		{client.ReasonDatabaseError, 500, "internal database error"},
 		{client.ReasonDeleteState, 409, "Run destroy again"},
+		{client.ReasonVpcNetworkUnavailable, 503, "retrying will not help"},
+		{client.ReasonVpcSdnSyncFailed, 503, "run the same command again later"},
 	}
 	retryAfter := map[string]time.Duration{client.ReasonAddressReservationBusy: time.Second, client.ReasonConcurrentUpdateRetry: time.Second}
 	for _, tc := range cases {

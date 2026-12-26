@@ -44,7 +44,17 @@ func (c *Client) RestoreManagedDatabaseToNew(ctx context.Context, id string, bod
 	if (strings.TrimSpace(backup) == "") == (strings.TrimSpace(target) == "") {
 		return result, fmt.Errorf("restore to new database requires exactly one of backup_id or target_time")
 	}
-	resp, raw, err := c.doWithAttempts(ctx, "POST", "/database/"+url.PathEscape(id)+"/restore-to-new", body, nil, 1)
+	return c.restoreToNew(ctx, "/database/"+url.PathEscape(id)+"/restore-to-new", id, body)
+}
+
+// restoreToNew is the single-attempt POST and acknowledgement check shared by
+// the live-database and deleted-database restore endpoints.
+func (c *Client) restoreToNew(ctx context.Context, path, id string, body map[string]any) (ManagedDatabaseRestoreToNewResult, error) {
+	var result ManagedDatabaseRestoreToNewResult
+	if strings.TrimSpace(id) == "" {
+		return result, fmt.Errorf("restore to new database: empty id")
+	}
+	resp, raw, err := c.doWithAttempts(ctx, "POST", path, body, nil, 1)
 	if err != nil {
 		return result, &RestoreToNewError{Err: err}
 	}

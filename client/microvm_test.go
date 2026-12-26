@@ -153,3 +153,26 @@ func TestGetMicrovmCatalogForKitSendsTheKitFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestGetMicrovmNeutralSendsTheQuery(t *testing.T) {
+	var rawQuery, path string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawQuery, path = r.URL.RawQuery, r.URL.EscapedPath()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"microvm":{"id":"vm-1"}}`))
+	}))
+	defer server.Close()
+	c := New(server.URL+"/api", "token", 0, false)
+	if _, err := c.GetMicrovmNeutral(context.Background(), "vm-1"); err != nil {
+		t.Fatal(err)
+	}
+	if rawQuery != "neutral_path=1" || path != "/api/microvm/vm/vm-1" {
+		t.Fatalf("request = %s ?%s", path, rawQuery)
+	}
+	if _, err := c.GetMicrovm(context.Background(), "vm-1"); err != nil || rawQuery != "" {
+		t.Fatalf("the plain read must not ask: %v ?%s", err, rawQuery)
+	}
+	if _, err := c.GetMicrovmNeutral(context.Background(), ""); err == nil {
+		t.Fatal("empty id accepted")
+	}
+}

@@ -52,6 +52,7 @@ var microvmCatalogPlanAttrTypes = map[string]attr.Type{
 var microvmCatalogLocationAttrTypes = map[string]attr.Type{
 	"id":        types.StringType,
 	"name":      types.StringType,
+	"slug":      types.StringType,
 	"country":   types.StringType,
 	"available": types.BoolType,
 	"locked":    types.BoolType,
@@ -102,6 +103,7 @@ func (d *microvmCatalogDataSource) Schema(_ context.Context, _ datasource.Schema
 					Attributes: map[string]schema.Attribute{
 						"id":        schema.StringAttribute{Computed: true},
 						"name":      schema.StringAttribute{Computed: true},
+						"slug":      schema.StringAttribute{Computed: true},
 						"country":   schema.StringAttribute{Computed: true},
 						"available": schema.BoolAttribute{Computed: true},
 						"locked":    schema.BoolAttribute{Computed: true},
@@ -217,7 +219,7 @@ func microvmCatalogState(catalog map[string]any) (microvmCatalogModel, diag.Diag
 		planList, planDiags := types.ListValue(types.ObjectType{AttrTypes: microvmCatalogPlanAttrTypes}, plans)
 		diags.Append(planDiags...)
 		value, valueDiags := types.ObjectValue(microvmCatalogLocationAttrTypes, map[string]attr.Value{
-			"id": types.StringValue(strField(location, "id")), "name": types.StringValue(strField(location, "name")), "country": nullableString(location["country"]),
+			"id": types.StringValue(strField(location, "id")), "slug": nullableString(location["slug"]), "name": types.StringValue(strField(location, "name")), "country": nullableString(location["country"]),
 			"available": types.BoolValue(boolField(location, "available")), "locked": types.BoolValue(boolField(location, "locked")), "plans": planList,
 		})
 		diags.Append(valueDiags...)

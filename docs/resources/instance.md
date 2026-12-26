@@ -107,12 +107,13 @@ output "instance_public_ip" {
 
 ### Read-Only
 
-- `cpu_cores` (Number) Number of vCPU cores, derived from the plan. Stable after create.
+- `cpu_cores` (Number) Number of vCPU cores: the plan's value unless an operator changed the instance's resources independently of its plan. Read-only here.
 - `deployed` (Boolean) Whether the OS has been deployed (the API's int 0/1 mapped to a bool). Server-mutable.
 - `id` (String) UUID of the instance, assigned by the API.
+- `pending_restart` (Boolean) True while a RAM, vCPU or CPU-topology change made by an operator waits for the instance's next stop and start to take effect. Server-mutable, read-only here.
 - `primary_private_ip` (String) Primary private IPv4 address, extracted from the appended IP object.
 - `primary_public_ip` (String) Primary public IPv4 address, extracted from the appended IP object.
-- `ram` (Number) RAM in megabytes, derived from the plan. Stable after create.
+- `ram` (Number) RAM in megabytes: the plan's value unless an operator changed the instance's resources independently of its plan. Read-only here.
 - `rescue_active` (Boolean) Whether rescue mode is currently active, refreshed on every read.
 - `rescue_password` (String, Sensitive) Generated rescue root password; empty when inactive.
 - `rescue_since` (String) Timestamp rescue mode was entered; empty when inactive.

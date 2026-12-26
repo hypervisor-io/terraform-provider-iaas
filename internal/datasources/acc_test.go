@@ -28,9 +28,9 @@ import (
 // docs/guides/acceptance-testing.md / ACCEPTANCE_TESTING.md for the runbook.
 // ---------------------------------------------------------------------------
 
-// TestAccLocation_basic - looks up a location (hypervisor group) by name/slug.
+// TestAccLocation_basic - looks up a location (hypervisor group) by UUID or exact slug.
 //
-//	IAAS_TEST_LOCATION_NAME - slug or display name of an existing location
+//	IAAS_TEST_LOCATION_NAME - UUID or exact slug of an existing location
 func TestAccLocation_basic(t *testing.T) {
 	name := envOrSkip(t, "IAAS_TEST_LOCATION_NAME")
 
@@ -161,7 +161,7 @@ data "iaas_kubernetes_version" "test" {
 	})
 }
 
-// TestAccKubernetesRegion_basic - resolves a Kubernetes region UUID by name/slug.
+// TestAccKubernetesRegion_basic - resolves a Kubernetes region UUID by UUID or exact slug.
 //
 //	IAAS_TEST_K8S_REGION_NAME - name or slug of a k8s-eligible region (e.g. "nyc1")
 func TestAccKubernetesRegion_basic(t *testing.T) {

@@ -90,6 +90,16 @@ func (c *Client) GetMicrovm(ctx context.Context, id string) (map[string]any, err
 	return c.doItem(ctx, "GET", microvm(id), nil, "")
 }
 
+// GetMicrovmNeutral is GetMicrovm asking for the neutral run base in microvm.run_api.base_url (query
+// neutral_path=1, TERMINAL-PATH-351). The API returns it only for a sandbox whose host serves it, otherwise the older
+// base; a caller that calls base_url as returned works with either.
+func (c *Client) GetMicrovmNeutral(ctx context.Context, id string) (map[string]any, error) {
+	if id == "" {
+		return nil, fmt.Errorf("GetMicrovmNeutral: empty id")
+	}
+	return c.doItem(ctx, "GET", microvm(id)+"?neutral_path=1", nil, "")
+}
+
 // CreateMicrovm creates a MicroVM. body follows the U3 Create MicroVM body:
 // {hypervisor_group_id, image_id, name, image_version_id?, plan_id?,
 // ingress?, network?, max_lifetime_seconds?, on_timeout?,
@@ -229,17 +239,23 @@ func (c *Client) RemoveMicrovmDomain(ctx context.Context, id, domainID string) e
 	return c.doVoid(ctx, "DELETE", microvm(id)+"/domain/"+url.PathEscape(domainID), nil)
 }
 
-// GetMicrovmLogs returns recent console log lines ([{line: ...}]), newest
-// last, capped at limit server-side.
-func (c *Client) GetMicrovmLogs(ctx context.Context, id string, limit int) ([]map[string]any, error) {
+// GetMicrovmLogs reads the console/agent log from a byte offset: the panel answers
+// {success, log: "<text>", offset: <next byte offset>}. Pass the returned offset back as since to read only
+// what is new. (There is no line list and no limit on the panel side.)
+func (c *Client) GetMicrovmLogs(ctx context.Context, id string, since int64) (string, int64, error) {
 	if id == "" {
-		return nil, fmt.Errorf("GetMicrovmLogs: empty id")
+		return "", 0, fmt.Errorf("GetMicrovmLogs: empty id")
 	}
 	path := microvm(id) + "/logs"
-	if limit > 0 {
-		path += "?limit=" + strconv.Itoa(limit)
+	if since > 0 {
+		path += "?since=" + strconv.FormatInt(since, 10)
 	}
-	return c.namedList(ctx, "GET", path, "lines")
+	env, err := c.doItem(ctx, "GET", path, nil, "")
+	if err != nil {
+		return "", 0, err
+	}
+	log, _ := env["log"].(string)
+	return log, int64(numberValue(env["offset"])), nil
 }
 
 // GetMicrovmMetrics returns the metrics envelope: the latest sample plus the
@@ -288,7 +304,18 @@ func (c *Client) DeleteMicrovm(ctx context.Context, id string) error {
 // current_page, last_page}}), walking every page (capped at
 // maxPaginatorPages) and accumulating the rows.
 func (c *Client) listNamedPaginator(ctx context.Context, path, key string) ([]map[string]any, error) {
+	return c.listNamedPaginatorOpt(ctx, path, key, false)
+}
+
+// listNamedPaginatorOpt: lenient answers an empty list when the envelope has no paginator under key (the old
+// behaviour of the user lists that decoded page 1 by hand); strict (listNamedPaginator) is an error.
+func (c *Client) listNamedPaginatorOpt(ctx context.Context, path, key string, lenient bool) ([]map[string]any, error) {
 	items := []map[string]any{}
+	limit := listLimit(ctx)
+	callerPage := hasPageParam(path)
+	if size := listPageSize(ctx); size > 0 {
+		path = withDefaultPerPage(path, size)
+	}
 	for page := 1; page <= maxPaginatorPages; page++ {
 		pagePath := path
 		if page > 1 {
@@ -304,16 +331,31 @@ func (c *Client) listNamedPaginator(ctx context.Context, path, key string) ([]ma
 		}
 		paginator, ok := envelope[key].(map[string]any)
 		if !ok {
+			if lenient && page == 1 && envelope[key] == nil {
+				// No paginator at all (empty or unexpected envelope): an empty list.
+				return items, nil
+			}
 			return nil, fmt.Errorf("expected paginator under %q", key)
 		}
-		items = append(items, objSlice(paginator["data"])...)
-		current := int(numberValue(paginator["current_page"]))
-		last := int(numberValue(paginator["last_page"]))
-		if current <= 0 || last <= 0 || current >= last {
+		rows := objSlice(paginator["data"])
+		if len(rows) == 0 {
+			// An empty page ends the walk, whatever last_page claims.
 			return items, nil
 		}
+		items = append(items, rows...)
+		if limit > 0 && len(items) >= limit {
+			return items[:limit], nil
+		}
+		current := int(numberValue(paginator["current_page"]))
+		last := int(numberValue(paginator["last_page"]))
+		if callerPage || current <= 0 || last <= 0 || current >= last {
+			return items, nil
+		}
+		if current != page {
+			return nil, fmt.Errorf("listNamedPaginator: asked for page %d of %q, the server answered page %d", page, key, current)
+		}
 	}
-	return items, nil
+	return nil, fmt.Errorf("listNamedPaginator: more than %d pages of %q; refusing to keep walking", maxPaginatorPages, key)
 }
 
 func numberValue(value any) float64 {

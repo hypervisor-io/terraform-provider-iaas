@@ -21,7 +21,7 @@ import (
 //	                                              (bare array under named key, NOT a paginator)
 //	CREATE  POST   /db/parameter-groups         (PLURAL)
 //	                                              body {name (req), engine (req:
-//	                                                mysql|mariadb|postgresql),
+//	                                                mysql|mariadb|postgresql|valkey|redis),
 //	                                                parameters (req: map[string]any)}
 //	                                              → 200 {success,parameter_group:{id,...}}
 //	UPDATE  PATCH  /db/parameter-group/{id}     (SINGULAR) requires databases.manage
@@ -92,27 +92,40 @@ func (c *Client) GetDBParameterGroup(ctx context.Context, id string) (map[string
 
 // CreateDBParameterGroup creates a new parameter group from the supplied body
 // (name + engine + parameters required). Returns the created object under the
-// "parameter_group" envelope, which carries the server-assigned id.
+// "parameter_group" envelope, which carries the server-assigned id. Sent once
+// so a 5xx or lost reply never creates a duplicate group.
 func (c *Client) CreateDBParameterGroup(ctx context.Context, body map[string]any) (map[string]any, error) {
-	return c.doItem(ctx, "POST", "/db/parameter-groups", body, "parameter_group")
+	item, err := c.doItemOnce(ctx, "POST", "/db/parameter-groups", body, "parameter_group")
+	return item, wrapUncertainWrite("parameter group create", err)
 }
 
 // UpdateDBParameterGroup patches a parameter group (name and/or parameters).
 // The PATCH route is SINGULAR (/db/parameter-group/{id}). The response carries
 // the updated "parameter_group" object under the "parameter_group" envelope.
 func (c *Client) UpdateDBParameterGroup(ctx context.Context, id string, body map[string]any) (map[string]any, error) {
+	top, err := c.UpdateDBParameterGroupWithResult(ctx, id, body)
+	if err != nil {
+		return nil, err
+	}
+	obj, _ := top["parameter_group"].(map[string]any)
+	return obj, nil
+}
+
+// UpdateDBParameterGroupWithResult patches a parameter group and returns the
+// full envelope (including parameter_group and databases_waiting when sent).
+func (c *Client) UpdateDBParameterGroupWithResult(ctx context.Context, id string, body map[string]any) (map[string]any, error) {
 	if id == "" {
 		return nil, fmt.Errorf("UpdateDBParameterGroup: empty id")
 	}
-	return c.doItem(ctx, "PATCH", "/db/parameter-group/"+url.PathEscape(id), body, "parameter_group")
+	return c.doItem(ctx, "PATCH", "/db/parameter-group/"+url.PathEscape(id), body, "")
 }
 
-// DeleteDBParameterGroup deletes a parameter group by id. Any managed databases
-// referencing it are automatically detached (parameter_group_id set to null
-// server-side). The DELETE route is SINGULAR.
+// DeleteDBParameterGroup deletes a parameter group by id. Refused with 409
+// parameter_group_in_use while any database or cache still uses it. The DELETE
+// route is SINGULAR. Sent in a single attempt.
 func (c *Client) DeleteDBParameterGroup(ctx context.Context, id string) error {
 	if id == "" {
 		return fmt.Errorf("DeleteDBParameterGroup: empty id")
 	}
-	return c.doVoid(ctx, "DELETE", "/db/parameter-group/"+url.PathEscape(id), nil)
+	return c.doVoidOnce(ctx, "DELETE", "/db/parameter-group/"+url.PathEscape(id), nil)
 }

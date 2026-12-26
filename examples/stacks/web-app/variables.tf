@@ -13,7 +13,7 @@ variable "iaas_api_token" {
 
 variable "location_name" {
   type        = string
-  description = "Slug or display name of the deploy location (hypervisor group) the stack is provisioned in, e.g. \"nyc\"."
+  description = "UUID or exact slug of the deploy location (hypervisor group) the stack is provisioned in, e.g. \"nyc\"."
 }
 
 variable "plan_name" {
@@ -34,7 +34,7 @@ variable "image_name" {
 
 variable "hypervisor_group_id" {
   type        = string
-  description = "UUID of the VPC-enabled / load-balancer-enabled hypervisor group (location). The VPC and load balancer require this raw id, whereas the instances resolve their location by name. Typically the same physical location as location_name."
+  description = "UUID of the VPC-enabled / load-balancer-enabled hypervisor group (location). The VPC and load balancer require this raw id, whereas the instances resolve their location by UUID or exact slug. Typically the same physical location as location_name."
 }
 
 variable "lb_plan_id" {

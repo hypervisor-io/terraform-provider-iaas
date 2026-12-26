@@ -128,3 +128,16 @@ func TestVPCCreate_vpcDeletingDiagnostic(t *testing.T) {
 		t.Errorf("create sent %d times; a vpc_deleting refusal must not be retried", calls)
 	}
 }
+
+func TestVPCDeleteInUseIsNotPending(t *testing.T) {
+	var calls int32
+	c := vpcDeleteServer(t, &calls, respond(409, `{"success":false,"reason":"vpc_in_use","message":"In use"}`))
+	err := deleteVPCUntilGone(context.Background(), c, "v1", time.Second, time.Millisecond)
+	var apiErr *client.APIError
+	if calls != 1 || !errors.As(err, &apiErr) || apiErr.Reason != "vpc_in_use" {
+		t.Fatalf("calls %d, error %v", calls, err)
+	}
+	if !strings.Contains(tfdiag.FromErr("delete", err).Detail(), "Release the assigned addresses") {
+		t.Fatal("missing recovery instructions")
+	}
+}

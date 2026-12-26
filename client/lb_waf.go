@@ -193,6 +193,9 @@ func (c *Client) QueryLBWafEvents(ctx context.Context, lbID string, filters map[
 			q.Set(k, v)
 		}
 	}
+	if q.Get("page") == "" {
+		q.Set("page", "1") // one page, as documented: a page in the path stops the page walk
+	}
 	path := "/load-balancer/" + url.PathEscape(lbID) + "/waf/events"
 	if enc := q.Encode(); enc != "" {
 		path += "?" + enc
@@ -323,6 +326,9 @@ func (c *Client) AdminQueryLBWafEvents(ctx context.Context, lbID string, filters
 		if v != "" {
 			q.Set(k, v)
 		}
+	}
+	if q.Get("page") == "" {
+		q.Set("page", "1") // one page, as documented: a page in the path stops the page walk
 	}
 	path := "/v1/load-balancer/" + url.PathEscape(lbID) + "/waf/events"
 	if enc := q.Encode(); enc != "" {

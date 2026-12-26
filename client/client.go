@@ -51,6 +51,13 @@ const (
 	ReasonAddressReservationBusy = "address_reservation_busy"
 	ReasonConcurrentUpdateRetry  = "concurrent_update_retry"
 	ReasonDatabaseError          = "database_error"
+	// ReasonVpcNetworkUnavailable: 503, the location cannot take the VPC network or
+	// subnet (a lasting refusal such as several EVPN controllers). Retrying will not
+	// help: it is returned at once, never replayed; the user contacts support.
+	ReasonVpcNetworkUnavailable = "vpc_network_unavailable"
+	// ReasonVpcSdnSyncFailed: 503 with Retry-After, the network sync of a VPC create failed for
+	// a transient reason and the VPC was not kept; the bounded 5xx replay waits Retry-After.
+	ReasonVpcSdnSyncFailed = "vpc_sdn_sync_failed"
 	// ReasonDeleteInProgress: a repeated instance delete while one is running.
 	// Nothing was started or changed, so for a caller that wants the instance
 	// gone it is the same as "accepted".
@@ -66,6 +73,10 @@ const (
 	// ReasonPublicIPOperationInFlight: an instance delete refused while a public
 	// address change is on its way to the host (Retry-After 120); it clears by itself.
 	ReasonPublicIPOperationInFlight = "public_ip_operation_in_flight"
+	// ReasonDatabaseDeleteRefused: a managed database delete refused temporarily
+	// while the backing host or instance cannot yet accept the delete; repeat
+	// with exponential backoff within the delete timeout.
+	ReasonDatabaseDeleteRefused = "database_delete_refused"
 )
 
 // Client is the HTTP transport for the IaaS REST API.
@@ -242,6 +253,31 @@ func (c *Client) doWithAttempts(ctx context.Context, method, path string, body a
 	}
 }
 
+// isTransientVpcRefusal reports the 503 vpc_sdn_sync_failed of a VPC create: the
+// Proxmox network sync failed for a transient reason, the VPC was not kept, and the
+// answer names Retry-After.
+func isTransientVpcRefusal(status int, body []byte) bool {
+	if status != http.StatusServiceUnavailable {
+		return false
+	}
+	var parsed struct {
+		Reason string `json:"reason"`
+	}
+	return json.Unmarshal(body, &parsed) == nil && parsed.Reason == ReasonVpcSdnSyncFailed
+}
+
+// isLastingRefusal reports a 503 whose reason says retrying will not help
+// (vpc_network_unavailable): the 429/5xx replay skips it.
+func isLastingRefusal(status int, body []byte) bool {
+	if status != http.StatusServiceUnavailable {
+		return false
+	}
+	var parsed struct {
+		Reason string `json:"reason"`
+	}
+	return json.Unmarshal(body, &parsed) == nil && parsed.Reason == ReasonVpcNetworkUnavailable
+}
+
 // isInProgressRefusal reports a 409 whose reason is idempotency_in_progress: the first request with this
 // Idempotency-Key is still running, so nothing new was started and the same key can simply be sent again.
 func isInProgressRefusal(status int, body []byte) bool {
@@ -309,6 +345,7 @@ func (c *Client) doAttempts(ctx context.Context, method, path string, body any, 
 	}
 
 	var lastTransportErr error
+	var serverWait time.Duration // Retry-After of the previous 5xx answer (bounded by busyWaitCap)
 	for attempt := 0; attempt < attempts; attempt++ {
 		// If this is a retry, sleep with exponential back-off + jitter,
 		// but honour ctx cancellation.
@@ -325,6 +362,11 @@ func (c *Client) doAttempts(ctx context.Context, method, path string, body any, 
 			// Add up to 10 % jitter (deterministic range; tiny base makes it negligible in tests).
 			jitter := time.Duration(rand.Int64N(int64(delay/10) + 1))
 			delay += jitter
+			// A transient 5xx that names Retry-After (vpc_sdn_sync_failed: 60 s) is waited out at least that
+			// long, but never longer than one busy wait (busyWaitCap), so the replay stays bounded.
+			if serverWait > delay {
+				delay = serverWait
+			}
 
 			timer := time.NewTimer(delay)
 			select {
@@ -386,6 +428,18 @@ func (c *Client) doAttempts(ctx context.Context, method, path string, body any, 
 		// Decide whether to retry.
 		isRetryable := resp.StatusCode == http.StatusTooManyRequests || // 429
 			(resp.StatusCode >= 500 && resp.StatusCode < 600) // 5xx
+
+		if isRetryable && isLastingRefusal(resp.StatusCode, data) {
+			// vpc_network_unavailable: replaying cannot change the answer.
+			isRetryable = false
+		}
+		serverWait = 0
+		if isTransientVpcRefusal(resp.StatusCode, data) {
+			serverWait = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+			if serverWait > c.busyWaitCap {
+				serverWait = c.busyWaitCap
+			}
+		}
 
 		if !isRetryable || attempt == attempts-1 {
 			// Either not retryable, or this was the final attempt - return.

@@ -212,9 +212,11 @@ func (c *Client) ListDBBackupPolicies(ctx context.Context) ([]map[string]any, er
 
 // CreateDBBackupPolicy creates a new database backup policy from the supplied
 // body. The collection path is PLURAL (/networking/db-backup-policies). The
-// create response carries the new policy under the "policy" key.
+// create response carries the new policy under the "policy" key. Sent once so
+// a 5xx or lost reply never creates a duplicate policy.
 func (c *Client) CreateDBBackupPolicy(ctx context.Context, body map[string]any) (map[string]any, error) {
-	return c.doItem(ctx, "POST", "/networking/db-backup-policies", body, "policy")
+	item, err := c.doItemOnce(ctx, "POST", "/networking/db-backup-policies", body, "policy")
+	return item, wrapUncertainWrite("database backup policy create", err)
 }
 
 // GetDBBackupPolicy fetches a single database backup policy by id. The SHOW
@@ -244,15 +246,15 @@ func (c *Client) UpdateDBBackupPolicy(ctx context.Context, id string, body map[s
 	return c.doItem(ctx, "PATCH", path, body, "policy")
 }
 
-// DeleteDBBackupPolicy deletes a database backup policy by id. The service
-// detaches all databases before deletion. A failure is signalled with
-// success:false at HTTP 200, so doVoid checks it.
+// DeleteDBBackupPolicy deletes a database backup policy by id. The panel
+// refuses with 409 policy_in_use while attached databases still have PITR set
+// up. Sent in a single attempt.
 func (c *Client) DeleteDBBackupPolicy(ctx context.Context, id string) error {
 	if id == "" {
 		return fmt.Errorf("DeleteDBBackupPolicy: empty id")
 	}
 	path := "/networking/db-backup-policy/" + url.PathEscape(id)
-	return c.doVoid(ctx, "DELETE", path, nil)
+	return c.doVoidOnce(ctx, "DELETE", path, nil)
 }
 
 // AttachDatabaseToBackupPolicy attaches a single managed database to a backup
@@ -260,6 +262,13 @@ func (c *Client) DeleteDBBackupPolicy(ctx context.Context, id string) error {
 // {managed_database_id:"..."}. One database per call. The service dispatches a
 // slave job to configure the backup agent after updating the DB record.
 func (c *Client) AttachDatabaseToBackupPolicy(ctx context.Context, policyID, databaseID string) error {
+	return c.AttachDatabaseToBackupPolicyWithOptions(ctx, policyID, databaseID, false)
+}
+
+// AttachDatabaseToBackupPolicyWithOptions attaches a database to a backup policy.
+// confirm_restart is sent only when confirmRestart is true so the server never
+// restarts silently for point-in-time recovery.
+func (c *Client) AttachDatabaseToBackupPolicyWithOptions(ctx context.Context, policyID, databaseID string, confirmRestart bool) error {
 	if policyID == "" {
 		return fmt.Errorf("AttachDatabaseToBackupPolicy: empty policyID")
 	}
@@ -268,13 +277,23 @@ func (c *Client) AttachDatabaseToBackupPolicy(ctx context.Context, policyID, dat
 	}
 	path := "/networking/db-backup-policy/" + url.PathEscape(policyID) + "/attach"
 	body := map[string]any{"managed_database_id": databaseID}
-	return c.doVoid(ctx, "POST", path, body)
+	if confirmRestart {
+		body["confirm_restart"] = true
+	}
+	return c.doVoidOnce(ctx, "POST", path, body)
 }
 
 // DetachDatabaseFromBackupPolicy detaches a single managed database from a
 // backup policy. The route is POST /networking/db-backup-policy/{id}/detach
 // with body {managed_database_id:"..."}. One database per call.
 func (c *Client) DetachDatabaseFromBackupPolicy(ctx context.Context, policyID, databaseID string) error {
+	return c.DetachDatabaseFromBackupPolicyWithOptions(ctx, policyID, databaseID, false)
+}
+
+// DetachDatabaseFromBackupPolicyWithOptions detaches a database from a backup policy.
+// confirm_restart is sent only when confirmRestart is true so the server never
+// restarts silently when turning off point-in-time recovery.
+func (c *Client) DetachDatabaseFromBackupPolicyWithOptions(ctx context.Context, policyID, databaseID string, confirmRestart bool) error {
 	if policyID == "" {
 		return fmt.Errorf("DetachDatabaseFromBackupPolicy: empty policyID")
 	}
@@ -283,5 +302,8 @@ func (c *Client) DetachDatabaseFromBackupPolicy(ctx context.Context, policyID, d
 	}
 	path := "/networking/db-backup-policy/" + url.PathEscape(policyID) + "/detach"
 	body := map[string]any{"managed_database_id": databaseID}
-	return c.doVoid(ctx, "POST", path, body)
+	if confirmRestart {
+		body["confirm_restart"] = true
+	}
+	return c.doVoidOnce(ctx, "POST", path, body)
 }

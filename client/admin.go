@@ -209,6 +209,33 @@ func (c *Client) AdminListImages(ctx context.Context) ([]map[string]any, error) 
 	return c.doList(ctx, "GET", "/v1/images", nil)
 }
 
+// AdminImageFilter narrows GET /api/v1/images. Empty fields are not sent, so the
+// zero value is the platform catalog (enabled public and ownerless images).
+type AdminImageFilter struct {
+	Purpose string // one of the image purposes, or user
+	Distro  string
+	Scope   string // catalog (default) or all: private tenant and disabled images too
+	Enabled string // 1, 0 or all
+	Search  string
+	UserID  string
+}
+
+// AdminListImagesFiltered lists images with the admin API's filters and pages
+// through every page.
+func (c *Client) AdminListImagesFiltered(ctx context.Context, f AdminImageFilter) ([]map[string]any, error) {
+	q := url.Values{}
+	for k, v := range map[string]string{"purpose": f.Purpose, "distro": f.Distro, "scope": f.Scope, "enabled": f.Enabled, "search": f.Search, "user_id": f.UserID} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	path := "/v1/images"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return c.doList(ctx, "GET", path, nil)
+}
+
 func (c *Client) AdminListLbPlans(ctx context.Context) ([]map[string]any, error) {
 	return c.doList(ctx, "GET", "/v1/lb/plans", nil)
 }
@@ -329,6 +356,25 @@ func (c *Client) AdminProcessRdnsRequest(ctx context.Context, id, action, reason
 		body["reason"] = reason
 	}
 	return c.doItemWithHeaders(ctx, "POST", "/v1/dns/reverse/request/"+url.PathEscape(id), body, "", idemHeaders(idemKey))
+}
+
+// AdminChangeInstanceResources changes RAM, vCPU, CPU weight, CPU throttle,
+// bandwidth and (sockets, cores, threads together) the CPU topology of an
+// instance independently of its plan (POST /v1/instance/{id}/resources). Only
+// the keys present in fields are sent; an omitted field keeps its value. The
+// answer carries the stored values and pending_restart.
+func (c *Client) AdminChangeInstanceResources(ctx context.Context, id string, fields map[string]int64, idemKey string) (map[string]any, error) {
+	if id == "" {
+		return nil, fmt.Errorf("AdminChangeInstanceResources: empty id")
+	}
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("AdminChangeInstanceResources: no field to change")
+	}
+	body := make(map[string]any, len(fields))
+	for k, v := range fields {
+		body[k] = v
+	}
+	return c.doItemWithHeaders(ctx, "POST", "/v1/instance/"+url.PathEscape(id)+"/resources", body, "data", idemHeaders(idemKey))
 }
 
 // idemHeaders builds the optional Idempotency-Key header map for a mutation. An

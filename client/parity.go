@@ -35,8 +35,11 @@ func (c *Client) namedList(ctx context.Context, method, path, key string) ([]map
 
 // namedPaginatorList fetches an endpoint whose success body nests a Laravel
 // paginator under a named key ({key: {data: [...], current_page, ...}}) and
-// returns the first page's data array.
+// returns every page's data (GET walks all pages via listNamedPaginator).
 func (c *Client) namedPaginatorList(ctx context.Context, method, path, key string) ([]map[string]any, error) {
+	if method == "GET" {
+		return c.listNamedPaginatorOpt(ctx, path, key, true)
+	}
 	env, err := c.doItem(ctx, method, path, nil, "")
 	if err != nil {
 		return nil, err
@@ -78,7 +81,9 @@ func (c *Client) BackupManagedDatabase(ctx context.Context, id string) (map[stri
 
 // BackupManagedDatabaseOfType takes an on-demand backup of the given type ("full" or
 // "incremental"). An empty type sends no body, which the server treats as a full backup.
-// An incremental that cannot be taken answers 409 with a reason (nothing is started).
+// For MySQL and MariaDB, an incremental whose latest full backup cannot be built on is
+// taken as a full backup and the message says so; any other incremental that cannot be
+// taken answers 409 with a reason (nothing is started).
 // Full and incremental backups also refuse with 409 backup_in_progress while a
 // backup is pending/in_progress, database_busy for nonterminal source VM work,
 // restore_not_activated, recovery_in_progress, or pitr_reopen_in_progress.
@@ -96,23 +101,42 @@ func (c *Client) BackupManagedDatabaseOfType(ctx context.Context, id, backupType
 }
 
 func (c *Client) PromoteManagedDatabase(ctx context.Context, id string) error {
-	return c.doVoid(ctx, "POST", db(id)+"/promote", nil)
+	return c.doVoidOnce(ctx, "POST", db(id)+"/promote", nil)
 }
 
 func (c *Client) RestoreManagedDatabase(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoid(ctx, "POST", db(id)+"/restore", body)
+	return wrapUncertainWrite("managed database restore", c.doVoidOnce(ctx, "POST", db(id)+"/restore", body))
 }
 
 func (c *Client) RestoreManagedDatabasePitr(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoid(ctx, "POST", db(id)+"/restore-pitr", body)
+	return wrapUncertainWrite("managed database point-in-time restore", c.doVoidOnce(ctx, "POST", db(id)+"/restore-pitr", body))
 }
 
 func (c *Client) RetryManagedDatabasePitr(ctx context.Context, id string) error {
-	return c.doVoid(ctx, "POST", db(id)+"/retry-pitr", nil)
+	return c.RetryManagedDatabasePitrWithOptions(ctx, id, false)
+}
+
+// RetryManagedDatabasePitrWithOptions retries PITR configuration on a managed
+// database in a single attempt. confirm_restart is sent when true; omitting it
+// causes the API to return 409 restart_confirmation_required.
+func (c *Client) RetryManagedDatabasePitrWithOptions(ctx context.Context, id string, confirmRestart bool) error {
+	var body any
+	if confirmRestart {
+		body = map[string]any{"confirm_restart": true}
+	}
+	return c.doVoidOnce(ctx, "POST", db(id)+"/retry-pitr", body)
 }
 
 func (c *Client) ApplyDatabaseParameterGroup(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoid(ctx, "PATCH", db(id)+"/parameter-group", body)
+	_, err := c.ApplyDatabaseParameterGroupWithResult(ctx, id, body)
+	return err
+}
+
+// ApplyDatabaseParameterGroupWithResult applies a parameter group in a single
+// attempt (never replays on 5xx/lost reply because restart="now" restarts the
+// engine) and returns the response envelope (including restart_pending).
+func (c *Client) ApplyDatabaseParameterGroupWithResult(ctx context.Context, id string, body map[string]any) (map[string]any, error) {
+	return c.doItemOnce(ctx, "PATCH", db(id)+"/parameter-group", body, "")
 }
 
 // ── backup policy actions ────────────────────────────────────────────────────
@@ -299,6 +323,11 @@ func (c *Client) ToggleDnsRecord(ctx context.Context, zoneID, rsID, recID string
 
 // ── docker deployment control ────────────────────────────────────────────────
 
+// Docker controls preserve typed 409 git_deployment_in_progress while source work
+// is active and 403 insufficient_scope without git_apps:write on a Git source row.
+// Retrying a Git source row through compose returns git_source_retry_unsupported;
+// use the Git application workflow instead. These refusals are never replayed.
+
 func (c *Client) RetryDockerDeployment(ctx context.Context, instanceID, deploymentID string) (map[string]any, error) {
 	return c.doItem(ctx, "POST", inst(instanceID)+"/docker/"+url.PathEscape(deploymentID)+"/retry", nil, "")
 }
@@ -318,7 +347,7 @@ func (c *Client) ListInstanceBackups(ctx context.Context, id string) ([]map[stri
 }
 
 func (c *Client) CreateInstanceBackup(ctx context.Context, id string, body map[string]any) error {
-	return c.doVoid(ctx, "POST", inst(id)+"/backups", body)
+	return c.doVoidOnce(ctx, "POST", inst(id)+"/backups", body)
 }
 
 // MaxBulkBackupIDs is the largest number of backup ids the Master accepts in one

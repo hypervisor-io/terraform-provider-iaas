@@ -12,9 +12,13 @@ Manages a managed database (MySQL, MariaDB, or PostgreSQL) backed by a dedicated
 
 ## Example Usage
 
+A resize is billed when its node task is done. The apply waits for that; when the resize fails, the previous plan and price are back, the apply reports an error and state keeps the previous plan. While `resize_pending` is true a refresh keeps the plan in state and warns. A resize refused with `task_running`, `resize_pending` or `restart_pending` is sent again within `timeouts.update`. When the new size waits for a restart, `restart_required` is true: use Restart on the database in the panel. A restart refused before the command (`task_running`, `database_busy`, `resize_pending`, `database_suspended` or `insufficient_host_memory`) stops nothing. On `restart_pending`, the database is already being restarted and nothing more is sent. On `restart_refused`, the restart was not confirmed and the server may still switch off (if it does, it is started again automatically); check the database before repeating. On `start_refused`, the server was off and could not be started yet; the start is tried again automatically for a while, and if the server stays off `last_error` says so and restart starts it.
+
+For Valkey and Redis, create can be refused with `cache_not_supported_on_location` (422) or `node_upgrade_required` (409); a `cache_topology` value other than `standalone` is a 422 validation error on the field `cache_topology`. ACL users are managed in the panel.
+
 Restart, password reset, resize and parameter-group application return an API error with HTTP 409 `restore_not_activated` until a database restored into a new database activates successfully, including when the restore failed. No password, plan or configuration change starts on refusal; wait for successful activation before applying those changes. Applying or clearing a parameter group is excluded from declarative OpenTofu coverage because this resource has no parameter-group field; the shared client method remains available to explicit callers, and MCP supports the action.
 
-Manual full/incremental backups are imperative operations and remain excluded from declarative OpenTofu resources. The shared API client's backup methods send requests once. Both types refuse with 409 `backup_in_progress` while a backup is pending/in_progress, `database_busy` for nonterminal work on the actual source VM, or a pending restore/recovery/PITR reopen guard. An unavailable incremental never silently falls back to full. Transport errors, node 5xx/408/429 and invalid acknowledgements can retain pending backup/task ownership: inspect database backups/tasks before retrying. A caught dispatch failure may answer user API HTTP 200 `success: false` (admin HTTP 400); the client still returns an error. Acceptance is not completion.
+Manual full/incremental backups are imperative operations and remain excluded from declarative OpenTofu resources. The shared API client's backup methods send requests once. Both types refuse with 409 `backup_in_progress` while a backup is pending/in_progress, `database_busy` for nonterminal work on the actual source VM, or a pending restore/recovery/PITR reopen guard. A MySQL or MariaDB incremental whose latest full backup cannot be built on is taken as a full backup and the message says so; nothing else falls back to full. Transport errors, node 5xx/408/429 and invalid acknowledgements can retain pending backup/task ownership: inspect database backups/tasks before retrying. A caught dispatch failure may answer user API HTTP 200 `success: false` (admin HTTP 400); the client still returns an error. Acceptance is not completion.
 
 ```terraform
 # A managed MySQL database deployed into a VPC subnet.
@@ -28,7 +32,7 @@ Manual full/incremental backups are imperative operations and remain excluded fr
 # Managed databases are a billed add-on - billing must be enabled on the account.
 resource "iaas_managed_database" "primary" {
   name           = "app-prod-db"
-  engine         = "mysql" # mysql | mariadb | postgresql
+  engine         = "mysql" # mysql | mariadb | postgresql | valkey | redis
   engine_version = "8.0"   # raise this in place to upgrade (target must be higher)
   db_plan_id     = "00000000-0000-0000-0000-000000000000" # an enabled db_plan supporting the engine
   vpc_id         = "11111111-1111-1111-1111-111111111111"
@@ -47,7 +51,7 @@ resource "iaas_managed_database" "primary" {
 
   timeouts {
     create = "30m"
-    update = "15m" # sizes the engine_version upgrade wait
+    update = "30m" # bounds the resize and engine_version upgrade waits
     delete = "30m"
   }
 }
@@ -75,6 +79,25 @@ output "db_password" {
 output "db_last_error" {
   value = iaas_managed_database.primary.last_error
 }
+
+# A managed Valkey cache ("redis" works the same way). The three cache arguments
+# are set at create; changing one forces a new resource. A public subnet always
+# requires TLS. ACL users of a cache are managed in the panel.
+resource "iaas_managed_database" "cache" {
+  name             = "app-cache"
+  engine           = "valkey"
+  engine_version   = "8.1"
+  db_plan_id       = "33333333-3333-3333-3333-333333333333" # an enabled db_plan supporting valkey
+  vpc_id           = "11111111-1111-1111-1111-111111111111"
+  vpc_subnet_id    = "22222222-2222-2222-2222-222222222222"
+  persistence_mode = "rdb"      # rdb (default) | rdb+aof | none
+  tls_mode         = "required" # optional (default) | required (port 6380 only)
+}
+
+# 6380 when TLS is required, else 6379.
+output "cache_port" {
+  value = iaas_managed_database.cache.port
+}
 ```
 
 <!-- schema generated by tfplugindocs -->
@@ -82,33 +105,41 @@ output "db_last_error" {
 
 ### Required
 
-- `db_plan_id` (String) UUID of the database plan (CPU/RAM/storage sizing). Changeable IN PLACE via a resize - the new plan's storage must be >= the current plan's, and it must still support the engine.
-- `engine` (String) Database engine: "mysql", "mariadb", or "postgresql". Must be supported by db_plan_id. Immutable; changing it forces a new resource.
-- `engine_version` (String) Engine version (e.g. "8.0" for MySQL, "16" for PostgreSQL). Must be a version offered for the engine. Changeable IN PLACE (T9): raising it invokes the upgrade action (POST /database/{id}/upgrade), which requires the target to be a version offered for the engine AND strictly higher than the current one (no downgrade, no re-apply), takes a pre-upgrade backup first, then upgrades the engine on the backing instance. CAVEAT: the API updates this field's value SYNCHRONOUSLY once the hypervisor accepts the upgrade command - not once the upgrade actually finishes running on the box - and exposes no independent completion signal, so a slave-side failure only surfaces later via last_error/error_acknowledged on a subsequent read/plan, not as a blocking apply-time error.
+- `db_plan_id` (String) UUID of the database plan (CPU/RAM/storage sizing). Changeable IN PLACE via a resize - the new plan's storage must be >= the current plan's, and it must still support the engine. The apply waits until the resize is done (timeouts.update) and fails when the panel takes it back, keeping the previous plan. See restart_required.
+- `engine` (String) Database engine: "mysql", "mariadb", "postgresql", or for a managed cache "valkey" or "redis". Must be supported by db_plan_id. Immutable; changing it forces a new resource.
+- `engine_version` (String) Engine version (e.g. "8.4" for MySQL, "17" for PostgreSQL). Must be a version offered for the engine. Changeable IN PLACE: raising it starts an asynchronous upgrade (POST /database/{id}/upgrade), which checks the server, takes a backup first while status stays "active", moves status to "upgrading", and updates engine_version only after completion. This resource follows the returned task_id (GET /task/{id}) and engine_version for up to 6 hours by default (override with timeouts.update), falling back to status and engine_version when the task cannot be read. If parameter_group_id changes in the same apply, it is sent on the upgrade request (so version-pinned groups can move together) and then applied afterwards with your parameter_group_restart consent. On 409 upgrade_in_progress, it waits for the open upgrade and reports an error if a different version finishes. Refused with 409 node_upgrade_required when the host needs an update first. Upgrade requests are sent once and never replayed automatically.
 - `name` (String) Name of the managed database. Immutable (there is no rename endpoint); changing it forces a new resource.
 - `vpc_id` (String) UUID of the VPC to deploy the database into. Immutable; changing it forces a new resource.
 - `vpc_subnet_id` (String) UUID of the VPC subnet to place the database in. A public subnet gives the database a public IP; a private subnet requires a NAT gateway. Immutable; changing it forces a new resource.
 
 ### Optional
 
+- `cache_topology` (String) Valkey and Redis only. Only "standalone" is accepted, which is the default. Set at create; changing it forces a new resource. Empty for the other engines.
+- `delete_backups` (Boolean) Delete-time option, default false. When true, destroying this resource also deletes the database's backups (objects, point-in-time archive and records) once the database is gone; when false the backups are kept and listed under the account's deleted-database backups. The value is read from state at destroy time, so apply it before running destroy. A backup destination that refuses the removal never fails the destroy; retention finishes the removal. Not returned by the API and not used on create or update.
 - `hypervisor_group_id` (String, Deprecated) Optional UUID of the location (hypervisor group). When omitted it is derived from the VPC and returned by the API. Immutable; changing it forces a new resource.
 - `location_id` (String) Optional UUID of the location (hypervisor group). When omitted it is derived from the VPC and returned by the API. Immutable; changing it forces a new resource. Canonical replacement for hypervisor_group_id; the two are mutually exclusive.
-- `parameter_group_id` (String) Optional UUID of one of your parameter groups (iaas_db_parameter_group) with the same engine as the database. It is applied at create (POST /databases accepts parameter_group_id) and can be changed in place later (PATCH /database/{id}/parameter-group). The API answers 404 for an unknown or foreign group and 422 for an engine mismatch. Detaching is not supported by the API: removing the argument from configuration leaves the applied group in place.
+- `parameter_group_id` (String) Optional UUID of one of your parameter groups (iaas_db_parameter_group) with the same engine and compatible version as the database. It is applied at create (POST /databases accepts parameter_group_id) and can be changed in place later (PATCH /database/{id}/parameter-group), waiting until parameter_status leaves "applying". A failed apply returns an error and never marks the group as applied. Removing this argument from a database where it was previously configured returns the database to platform settings (visible in the plan, requiring the same restart consent); databases that never had a group in configuration are left alone. An empty string is rejected; omit the argument or set it to null instead. The API answers 404 for an unknown or foreign group, 422 for an engine or version mismatch, 409 restart_confirmation_required when the change requires a restart and parameter_group_restart is unset, and 409 node_upgrade_required when the host needs an update first.
+- `parameter_group_restart` (String) Controls whether applying a parameter_group_id change (or returning to platform settings) may restart the database: "now" restarts the database immediately (cutting active connections), while "later" applies live settings now and saves restart-required settings until the next restart (parameter_status becomes "restart_pending"). Never defaulted: when omitted and the change needs a restart, the API refuses with HTTP 409 restart_confirmation_required and nothing changes. Changing only this argument sends nothing, except when it moves from "later" to "now" while parameter_status is "restart_pending".
+- `persistence_mode` (String) Valkey and Redis only: "rdb" (default), "rdb+aof" or "none". A cache with "none" cannot have replicas. Set at create; changing it in configuration forces a new resource, while a value changed on the server by a parameter group or the panel never forces a replacement (see effective_persistence_mode). If left unset, this attribute follows the server. On import, a mismatch against configuration reports an error instead of replacing the cache.
 - `reset_password` (String) Write-only trigger token for rotating the admin password. On create it is echoed into state and (if set) the password is reset once after deploy; on update, changing this value re-runs the reset-password action and refreshes the (sensitive) password attribute. Its actual value is arbitrary - use a timestamp or version string to force a rotation. Not returned by the API.
 - `resync_replicas` (String) Write-only trigger token (T9): changing this value invokes the resync-replicas action (POST /database/{id}/resync-replicas), which resyncs every eligible replica of this PRIMARY database from the current primary snapshot. Only meaningful on a primary that already has one or more iaas_db_replica children and is "active" - a rejection (not a primary, not active, no eligible replicas) surfaces as an error. Its actual value is arbitrary - use a timestamp or version string to force a resync. Not returned by the API.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
+- `tls_mode` (String) Valkey and Redis only: "optional" (default) or "required". A public subnet always requires TLS. A cache that requires TLS listens on port 6380 only and cannot have replicas. Set at create; changing it forces a new resource.
 
 ### Read-Only
 
+- `effective_persistence_mode` (String) Effective persistence mode currently reported by the server for a Valkey or Redis cache ("rdb", "rdb+aof", or "none"). Unlike persistence_mode, this always reflects changes applied through a parameter group or the control panel. Null for other engines.
 - `error_acknowledged` (Boolean) Whether the last_error above has been acknowledged/dismissed. false while an unacknowledged error is outstanding. Server-mutable.
 - `host` (String) Connection host - the database's public IPv4 address (for public-subnet databases), extracted from the nested public_ip object. Empty for private-subnet databases (reachable only inside the VPC). Stable after create.
 - `id` (String) UUID of the managed database, assigned by the API.
 - `last_error` (String) The most recent action failure recorded for this database (deploy, backup, upgrade, resync, health check, ...), or empty when none is outstanding. Cleared by a successful subsequent action, or explicitly via the acknowledge-error action (AcknowledgeManagedDatabaseError in the client - implemented but not invoked by this resource; see error_acknowledged). Server-mutable.
+- `parameter_status` (String) Server-reported parameter application state (for example "in_sync", "applying", "restart_pending", or "failed"). Empty when unset or on older panels. Server-mutable.
 - `password` (String, Sensitive) Cleartext admin password. The API NEVER returns the password on create or read (it is encrypted and hidden server-side), so this is empty until you rotate it by changing reset_password - the reset-password action returns the new password, which is captured here. Marked sensitive so it is never shown in plan/CLI output.
-- `port` (Number) Connection port (3306 for MySQL/MariaDB, 5432 for PostgreSQL). Stable after create.
+- `port` (Number) Connection port (3306 for MySQL/MariaDB, 5432 for PostgreSQL, 6379 for Valkey/Redis, and 6380 for a cache with tls_mode "required"). Stable after create.
+- `restart_required` (Boolean) True when a resize waits for the database server to be stopped and started. Use Restart on the database in the panel (a few minutes of downtime); until then it does not use more memory than before.
 - `restored_from` (Attributes) Where this database came from when it was created by restoring a full VM backup into a new database: the backup, the name of the source database, when the backup was taken and the engine version. Null for a database that was not restored. Read-only. (see [below for nested schema](#nestedatt--restored_from))
 - `role` (String) Replication role: "primary" for a standalone/primary database. Server-mutable (a replica promotion can change it).
-- `status` (String) Lifecycle status of the managed database: "deploying", "active", "restoring" (a database being created from a VM backup), "suspended", "error", "destroying". Server-mutable.
+- `status` (String) Lifecycle status of the managed database: "deploying", "active", "upgrading" (an engine version upgrade is running on the server), "restoring" (a database being created from a VM backup), "suspended", "error", "destroying". Server-mutable.
 - `username` (String) Admin username (the server-created "dbadmin" account). Stable after create.
 
 <a id="nestedblock--timeouts"></a>
@@ -117,7 +148,7 @@ output "db_last_error" {
 Optional:
 
 - `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
-- `delete` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs.
+- `delete` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours). Setting a timeout for a Delete operation is only applicable if changes are saved into state before the destroy operation occurs. Defaults to 30m. Keep this greater than 2m when deleting right after a public address change: the panel answers 409 public_ip_operation_in_flight with Retry-After: 120 and the provider waits out the named Retry-After before retrying.
 - `update` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
 

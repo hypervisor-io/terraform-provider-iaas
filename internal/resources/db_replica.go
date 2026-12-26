@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -86,7 +87,8 @@ func (r *dbReplicaResource) Schema(ctx context.Context, _ resource.SchemaRequest
 			"a VPC; the replica plan's storage must be >= the primary plan's. The primary, name, and " +
 			"subnet are immutable (changing any forces a new replica); the plan can be changed in place " +
 			"(a resize). To turn a replica into a standalone primary, promote it out-of-band (not modelled " +
-			"as an attribute).",
+			"as an attribute). A Valkey or Redis primary with persistence_mode \"none\" (replica_needs_persistence), " +
+			"or one that requires TLS, which includes every public one (replica_tls_not_supported), cannot have replicas.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,
@@ -177,9 +179,10 @@ func (r *dbReplicaResource) Schema(ctx context.Context, _ resource.SchemaRequest
 		},
 		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{
-				Create: true,
-				Update: true,
-				Delete: true,
+				Create:            true,
+				Update:            true,
+				Delete:            true,
+				DeleteDescription: databaseDeleteTimeoutDescription,
 			}),
 		},
 	}
@@ -293,6 +296,7 @@ func (r *dbReplicaResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 
+	resp.Diagnostics.Append(unprovenPlanWarning(obj)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, dbReplicaStateFromAPI(obj, state))...)
 }
 
@@ -308,8 +312,8 @@ func (r *dbReplicaResource) Update(ctx context.Context, req resource.UpdateReque
 
 	id := state.ID.ValueString()
 	if !plan.DBPlanID.Equal(state.DBPlanID) {
-		if _, err := r.client.ResizeManagedDatabase(ctx, id, map[string]any{"db_plan_id": plan.DBPlanID.ValueString()}); err != nil {
-			resp.Diagnostics.Append(diagFromErr("Error resizing database replica", err))
+		resp.Diagnostics.Append(resizeDatabaseAndWait(ctx, r.client, id, plan.DBPlanID.ValueString(), plan.Timeouts, "Error resizing database replica")...)
+		if resp.Diagnostics.HasError() {
 			return
 		}
 	}
@@ -322,7 +326,9 @@ func (r *dbReplicaResource) Update(ctx context.Context, req resource.UpdateReque
 	resp.Diagnostics.Append(resp.State.Set(ctx, dbReplicaStateFromAPI(obj, plan))...)
 }
 
-// Delete removes the replica (its own DB row) and polls SHOW until 404.
+// Delete removes the replica (its own DB row), repeating temporary 409
+// refusals within the delete timeout and polling SHOW until 404 once accepted.
+// A 404 on a repeat means the replica is already gone.
 func (r *dbReplicaResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state dbReplicaModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -337,14 +343,23 @@ func (r *dbReplicaResource) Delete(ctx context.Context, req resource.DeleteReque
 	}
 
 	id := state.ID.ValueString()
-	if err := r.client.DeleteManagedDatabase(ctx, id); err != nil {
+	alreadyGone, pollTimeout, err := deleteDatabaseWithRetry(ctx, deleteTimeout, func() error {
+		return r.client.DeleteManagedDatabase(ctx, id)
+	})
+	if err != nil {
 		resp.Diagnostics.Append(diagFromErr("Error deleting database replica", err))
 		return
+	}
+	if alreadyGone {
+		return
+	}
+	if pollTimeout <= 0 {
+		pollTimeout = time.Nanosecond
 	}
 
 	waitErr := waiter.WaitFor(ctx, waiter.Options{
 		Interval: pollInterval(),
-		Timeout:  deleteTimeout,
+		Timeout:  pollTimeout,
 		Refresh: func() (string, bool, error) {
 			_, err := r.client.GetManagedDatabase(ctx, id)
 			if err != nil {
@@ -391,7 +406,7 @@ func dbReplicaStateFromAPI(obj map[string]any, prior dbReplicaModel) dbReplicaMo
 		ID:          stringFromAPI(obj, "id", prior.ID),
 		PrimaryID:   stringOrPrior(obj, "primary_database_id", prior.PrimaryID),
 		Name:        stringFromAPI(obj, "name", prior.Name),
-		DBPlanID:    stringOrPrior(obj, "db_plan_id", prior.DBPlanID),
+		DBPlanID:    provenPlanFromAPI(obj, prior.DBPlanID),
 		VPCSubnetID: optionalStringFromAPI(obj, "vpc_subnet_id", prior.VPCSubnetID),
 
 		Status:            stringFromAPI(obj, "status", prior.Status),

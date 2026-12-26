@@ -85,6 +85,22 @@ func decodeList(body []byte) ([]map[string]any, error) {
 		}
 		dataSlice, ok := dataRaw.([]any)
 		if !ok {
+			// The admin envelope wraps some lists as data:{<name>:[...]}
+			// (cloud-service currencies): take the one array-valued key.
+			if inner, isMap := dataRaw.(map[string]any); isMap {
+				var found []any
+				arrays := 0
+				for _, v := range inner {
+					if arr, isArr := v.([]any); isArr {
+						found, arrays = arr, arrays+1
+					}
+				}
+				if arrays == 1 {
+					dataSlice, ok = found, true
+				}
+			}
+		}
+		if !ok {
 			return nil, fmt.Errorf("paginator 'data' field is not an array (got %T)", dataRaw)
 		}
 		items := make([]map[string]any, 0, len(dataSlice))

@@ -25,6 +25,18 @@ const ipLockHint = "check that your token is registered from this IP address (to
 const accountStatusHint = "the account behind this token, or the account it belongs to, is not active (inactive or suspended); " +
 	"ask the panel administrator to reactivate it"
 
+// ReasonNeededByBackups is the 409 refusal to delete an S3 access key or bucket
+// that backups of deleted databases are still stored in or reached with.
+const ReasonNeededByBackups = "needed_by_backups"
+
+// neededByBackupsHint says how to clear that refusal.
+const neededByBackupsHint = "nothing was deleted; delete the backups of the deleted databases " +
+	"(in the panel, or DELETE /deleted-database-backups/{id}), then run this again"
+
+// ReasonTargetTimeOutOfRange is the 422 refusal of a point-in-time restore whose
+// target_time cannot be restored; the message names the times that can.
+const ReasonTargetTimeOutOfRange = "target_time_out_of_range"
+
 // ReasonAccountLocked is the typed refusal of an account locked after a gateway
 // chargeback of spent top-up credit: HTTP 403 on every user API route, 422 on a
 // billed create, and 403 with error_code account_locked on the sandbox key auth.
@@ -224,6 +236,9 @@ func responseError(resp *http.Response, body []byte) error {
 
 	default:
 		apiErr.Message = msg
+		if resp.StatusCode == http.StatusConflict && apiErr.Reason == ReasonNeededByBackups {
+			apiErr.Message = msg + "; " + neededByBackupsHint
+		}
 	}
 
 	return apiErr

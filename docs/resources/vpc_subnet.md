@@ -3,12 +3,12 @@
 page_title: "iaas_vpc_subnet Resource - iaas"
 subcategory: ""
 description: |-
-  Manages a subnet inside a VPC (virtual private cloud network). A subnet is a child of a VPC: its parent vpc_id is part of the API path, so changing it forces a new resource. The gateway and netmask are derived server-side from the CIDR. Only the name can be changed in place; changing the CIDR or type forces the subnet to be replaced.
+  Manages a subnet inside a VPC (virtual private cloud network). A subnet is a child of a VPC: its parent vpc_id is part of the API path, so changing it forces a new resource. The gateway and netmask are derived server-side from the CIDR. The name and route table association can change in place; changing the CIDR or type forces the subnet to be replaced.
 ---
 
 # iaas_vpc_subnet (Resource)
 
-Manages a subnet inside a VPC (virtual private cloud network). A subnet is a child of a VPC: its parent vpc_id is part of the API path, so changing it forces a new resource. The gateway and netmask are derived server-side from the CIDR. Only the name can be changed in place; changing the CIDR or type forces the subnet to be replaced.
+Manages a subnet inside a VPC (virtual private cloud network). A subnet is a child of a VPC: its parent vpc_id is part of the API path, so changing it forces a new resource. The gateway and netmask are derived server-side from the CIDR. The name and route table association can change in place; changing the CIDR or type forces the subnet to be replaced.
 
 ## Example Usage
 
@@ -32,8 +32,8 @@ resource "iaas_vpc_subnet" "example" {
   # a new resource.
   type = "public"
 
-  # Optional. Defaults to a server-assigned "Subnet N". This is the only field
-  # that can be changed in place.
+  # Optional. Defaults to a server-assigned "Subnet N". The name and route table
+  # association can be changed in place.
   name = "web tier"
 }
 
@@ -51,7 +51,8 @@ resource "iaas_vpc_subnet" "example" {
 
 ### Optional
 
-- `name` (String) Display name for the subnet. Defaults to a server-assigned "Subnet N" when omitted. This is the ONLY field that can be changed in place (it is NOT RequiresReplace).
+- `name` (String) Display name for the subnet. Defaults to a server-assigned "Subnet N" when omitted. This field can be changed in place.
+- `route_table_id` (String) Optional route table UUID in this VPC. Removing a previously configured UUID restores main-table inheritance. When never configured, standalone associations remain unmanaged by this resource. Do not configure both this field and `iaas_vpc_route_table_association` for the same subnet. The API normalizes an explicit main-table UUID to null; the provider resolves its effective UUID for managed inline configuration.
 - `type` (String) Subnet type: "public" or "private". Defaults to "public" when omitted. Immutable; changing it forces a new resource. Modelled Optional+Computed so that an omitted type round-trips against the server default without showing spurious drift.
 
 ### Read-Only
@@ -62,3 +63,5 @@ resource "iaas_vpc_subnet" "example" {
 - `netmask` (String) Subnet mask, derived server-side from the CIDR at create time. Stable after creation.
 - `used` (Number) Number of IPs currently allocated in the subnet. Server-mutable; populated asynchronously after IP generation completes.
 - `used_percentage` (Number) Percentage of the subnet's IPs currently in use, derived from used/free. Server-mutable.
+
+Routing reads, including main-table resolution for inline associations, remain available during capability loss. Routing writes may return `409 vpc_route_tables_unavailable`. Association changes, including clearing to main inheritance, require `vpcs.manage`. A capable VPC supports at most 151 subnets (`409 subnet_limit_reached` for the next create). NAT detachment may copy a shared explicit-NAT table and move this subnet, producing association drift; review the next plan.

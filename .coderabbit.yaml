@@ -1,0 +1,154 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+# Review settings for this repository. Schema V2 (no "version" key).
+# Reference: https://docs.coderabbit.ai/reference/configuration
+#
+# Aim: findings on bugs, security, authorization and data loss; no style, grammar or layout comments.
+# A repository file replaces central and web-app settings unless "inheritance: true" is set:
+# https://docs.coderabbit.ai/configuration/inheritance-and-merging
+
+# https://docs.coderabbit.ai/pr-reviews/review-style#set-the-review-language
+language: "en-US"
+
+reviews:
+  # chill (default) keeps the security checks; assertive adds nitpicks and stricter tool rules.
+  # https://docs.coderabbit.ai/pr-reviews/review-style#choose-a-review-profile
+  profile: chill
+
+  # Lists tool findings that no inline comment covers.
+  # https://docs.coderabbit.ai/tools#tool-findings-in-reviews
+  review_details: true
+
+  # A review that errors shows as a failed check instead of passing.
+  # https://docs.coderabbit.ai/pr-reviews/status-check#fail-the-check-when-a-review-errors
+  commit_status: true
+  fail_commit_status: true
+
+  # https://docs.coderabbit.ai/pr-reviews/walkthroughs#poem
+  poem: false
+
+  auto_review:
+    # https://docs.coderabbit.ai/pr-reviews/when-reviews-run
+    enabled: true
+    drafts: false
+    # Regex, unanchored. ".*" reviews stacked pull requests too; narrow it to save reviews.
+    base_branches:
+      - ".*"
+    auto_incremental_review: true
+    # Default. 0 never pauses (and can use up the rate limit or cost money).
+    auto_pause_after_reviewed_commits: 5
+
+  # Exclusions only: a single include pattern would turn the list into an allowlist.
+  # https://docs.coderabbit.ai/pr-reviews/which-files
+  # Several of these are already default exclusions; they are listed so the intent is visible.
+  path_filters:
+    # generated and recorded contracts
+    - "!**/api-manifest.json"
+    - "!**/generated/**"
+    - "!**/*.generated.*"
+    # lock files and checksums (defaults already cover them)
+    - "!**/*.lock"
+    - "!**/package-lock.json"
+    - "!**/pnpm-lock.yaml"
+    - "!**/go.sum"
+    # fixtures, golden files, snapshots
+    - "!**/tests/fixtures/**"
+    - "!**/testdata/golden/**"
+    - "!**/*.golden"
+    - "!**/__snapshots__/**"
+    - "!**/*.snapshot.txt"
+    # published synthetic test vectors, pinned by a hash in their test
+    - "!**/testdata/vectors.json"
+    # recorded baseline lists (adjust names to the repository)
+    - "!**/*baseline*.txt"
+    - "!eslint-baseline.json"
+    - "!phpstan-baseline.neon"
+    # built and vendored assets. Not "**/vendor/**": Laravel's resources/views/vendor is edited by hand.
+    - "!vendor/**"
+    - "!public/vendor/**"
+    - "!public/build/**"
+    - "!public/js/**"
+    - "!public/css/**"
+    - "!public/mix-manifest.json"
+    - "!**/node_modules/**"
+    - "!**/dist/**"
+    - "!**/*.min.js"
+    - "!**/*.min.css"
+
+  # https://docs.coderabbit.ai/pr-reviews/review-instructions
+  # https://docs.coderabbit.ai/configuration/guides/reduce-noise#tell-coderabbit-to-skip-style-nits
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Report bugs, security problems, authorization gaps and data loss.
+        Do not comment on style, formatting, naming, grammar or wording.
+    - path: "**/*.md"
+      instructions: |
+        Comment only when a statement is factually wrong against the code, a command would fail
+        or do harm, or a secret is exposed. Never comment on grammar, style or layout.
+    - path: "**/*.sh"
+      instructions: |
+        Check quoting, command injection, unchecked failures and destructive commands.
+
+  pre_merge_checks:
+    # Process checks on the pull request text, not on code. Default mode is "warning".
+    # https://docs.coderabbit.ai/pr-reviews/pre-merge-checks
+    title:
+      mode: "off"
+    description:
+      mode: "off"
+
+  # Tool keys: https://docs.coderabbit.ai/tools/reference
+  # Tools skip themselves when the same tool already runs in CI (see each tool page).
+  tools:
+    # --- security and correctness: on ---
+    gitleaks:            # runs Betterleaks. https://docs.coderabbit.ai/tools/betterleaks
+      enabled: true
+    trufflehog:          # https://docs.coderabbit.ai/tools/trufflehog
+      enabled: true
+    opengrep:            # https://docs.coderabbit.ai/tools/opengrep
+      enabled: true
+    semgrep:             # runs only with a repository rules file. https://docs.coderabbit.ai/tools/semgrep
+      enabled: true
+    ast-grep:            # https://docs.coderabbit.ai/tools/ast-grep
+      essential_rules: true
+    osvScanner:          # https://docs.coderabbit.ai/tools/osv-scanner
+      enabled: true
+    trivy:               # https://docs.coderabbit.ai/tools/trivy
+      enabled: true
+    checkov:             # https://docs.coderabbit.ai/tools/checkov
+      enabled: true
+    actionlint:          # https://docs.coderabbit.ai/tools/actionlint
+      enabled: true
+    zizmor:              # https://docs.coderabbit.ai/tools/zizmor
+      enabled: true
+    hadolint:            # https://docs.coderabbit.ai/tools/hadolint
+      enabled: true
+    shellcheck:          # chill = --severity=warning. https://docs.coderabbit.ai/tools/shellcheck
+      enabled: true
+    phpstan:             # off here: without the framework extension it reads every model relation as missing
+      enabled: false     # https://docs.coderabbit.ai/tools/phpstan
+    phpmd:               # chill = unused code only. https://docs.coderabbit.ai/tools/phpmd
+      enabled: true
+    golangci-lint:       # https://docs.coderabbit.ai/tools/golangci-lint
+      enabled: true
+    eslint:              # needs repository config + package.json. https://docs.coderabbit.ai/tools/eslint
+      enabled: true
+    biome:               # error-level diagnostics only. https://docs.coderabbit.ai/tools/biome
+      enabled: true
+    github-checks:       # https://docs.coderabbit.ai/tools/github-checks
+      enabled: true
+    # --- style and grammar: off ---
+    languagetool:        # https://docs.coderabbit.ai/tools/languagetool
+      enabled: false
+    markdownlint:        # https://docs.coderabbit.ai/tools/markdownlint
+      enabled: false
+    vale:                # https://docs.coderabbit.ai/tools/vale
+      enabled: false
+    yamllint:            # mostly cosmetic; also drops its YAML syntax check. https://docs.coderabbit.ai/tools/yamllint
+      enabled: false
+    phpcs:               # coding standard. https://docs.coderabbit.ai/tools/phpcs
+      enabled: false
+    stylelint:           # https://docs.coderabbit.ai/tools/stylelint
+      enabled: false
+    dotenvLint:          # https://docs.coderabbit.ai/tools/dotenv
+      enabled: false

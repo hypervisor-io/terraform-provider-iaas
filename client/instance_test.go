@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -542,9 +543,9 @@ func TestCreateCSInstance_TimeoutIsRetriedWithTheSameKeyAndCreatesOnce(t *testin
 
 // 3397 F2: a transport error WITHOUT a key is still returned at once (unchanged).
 func TestUnkeyedTransportErrorIsNotRetried(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		calls.Add(1)
 		time.Sleep(300 * time.Millisecond)
 	}))
 	defer srv.Close()
@@ -553,8 +554,8 @@ func TestUnkeyedTransportErrorIsNotRetried(t *testing.T) {
 	if _, err := c.CreateVPC(context.Background(), map[string]any{"name": "x"}); err == nil {
 		t.Fatal("expected a timeout error")
 	}
-	if calls != 1 {
-		t.Fatalf("an unkeyed request must not be retried on a transport error, got %d calls", calls)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("an unkeyed request must not be retried on a transport error, got %d calls", got)
 	}
 }
 

@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 )
@@ -18,10 +19,11 @@ import (
 // ROUTES (controller-verified - all wrapped in the billing.enabled middleware):
 //
 //	CREATE  POST   /databases                          body {name (req), engine (req:
-//	                                                     mysql|mariadb|postgresql),
+//	                                                     mysql|mariadb|postgresql|valkey|redis),
 //	                                                     engine_version (req), db_plan_id (req),
 //	                                                     vpc_id (req), vpc_subnet_id (req),
-//	                                                     hypervisor_group_id?}
+//	                                                     hypervisor_group_id?, and for valkey/redis
+//	                                                     cache_topology?, persistence_mode?, tls_mode?}
 //	                                                     → 200 {success,message,
 //	                                                     managed_database:{id,status:"deploying",...}}
 //	SHOW    GET    /database/{id}                       → {success,managed_database:{...,
@@ -32,9 +34,10 @@ import (
 //	                                                     managed_database}
 //	RESTART POST   /database/{id}/restart               → {success,message}
 //	RESETPW POST   /database/{id}/reset-password        → {success,message,password:"<cleartext>"}
-//	UPGRADE POST   /database/{id}/upgrade               body {target_version (req)} → {success,message};
-//	                                                     T9 (subuser.permission:databases.manage) - see
-//	                                                     UpgradeManagedDatabase for the async-timing caveat.
+//	UPGRADE POST   /database/{id}/upgrade               body {target_version (req),
+//	                                                     parameter_group_id?} → {success,message,
+//	                                                     task_id}; T9 (subuser.permission:databases.manage)
+//	                                                     - async; see UpgradeManagedDatabaseWithOptions.
 //	RETRY   POST   /database/{id}/retry                 → {success,message,task_id}; T9 - see
 //	                                                     RetryManagedDatabase (rebuilds destructively;
 //	                                                     implemented + tested, deliberately unwired).
@@ -59,15 +62,14 @@ import (
 //     (deploy failed). Ready="active"; fail="error". GetManagedDatabase IS the poll.
 //   - REPLICA create is identically ASYNC: the replica is its OWN managed_databases
 //     row with status="deploying" → poll GetManagedDatabase(replicaID) until active.
-//   - RESIZE / RESTART / RESET-PASSWORD / RESYNC-REPLICAS are SYNC from the API's
-//     view: the controller updates the row and dispatches a fire-and-forget slave
-//     task, returning immediately. No waiter is needed for them.
-//   - UPGRADE is a HYBRID: validation + the engine_version column write are
-//     SYNCHRONOUS (the row already shows the target version once the call
-//     returns success), but the actual engine upgrade on the box runs
-//     asynchronously afterwards with no independently observable completion
-//     signal through this API (see UpgradeManagedDatabase). The resource still
-//     polls once via the shared waiter for consistency/fast-failure detection.
+//   - RESTART / RESET-PASSWORD / RESYNC-REPLICAS are SYNC from the API's view: the
+//     controller dispatches a task and returns. No waiter is needed for them.
+//   - RESIZE is only queued: see ResizeManagedDatabaseAndWait (managed_database_cache.go).
+//   - UPGRADE is ASYNC: validation runs and a task is queued (task_id returned).
+//     The panel checks the server and takes a backup first while status stays
+//     "active", then moves status to "upgrading", and updates engine_version
+//     only once the server confirms completion. Poll GetTask(task_id) together
+//     with GetManagedDatabase(id); see UpgradeManagedDatabaseWithOptions.
 //   - DELETE flips status→"destroying", bills the final hours, destroys the backing
 //     instance (releasing its public IP), and soft-deletes the row, so a subsequent
 //     SHOW 404s. A failure (e.g. instance destroy threw, or a primary with replicas)
@@ -105,7 +107,17 @@ import (
 // status="deploying"; the caller must poll GetManagedDatabase until
 // status="active". The "managed_database" envelope is unwrapped.
 func (c *Client) CreateManagedDatabase(ctx context.Context, body map[string]any) (map[string]any, error) {
-	return c.doItem(ctx, "POST", "/databases", body, "managed_database")
+	item, err := c.doItemOnce(ctx, "POST", "/databases", body, "managed_database")
+	return item, wrapUncertainWrite("managed database create", err)
+}
+
+// GetTask fetches a single user-visible task by UUID (GET /task/{id}).
+// Returns the nested "task" object (id, status, progress, message, failure_reason).
+func (c *Client) GetTask(ctx context.Context, id string) (map[string]any, error) {
+	if id == "" {
+		return nil, fmt.Errorf("GetTask: empty id")
+	}
+	return c.doItem(ctx, "GET", "/task/"+url.PathEscape(id), nil, "task")
 }
 
 // GetManagedDatabase fetches a single managed database by UUID. The SHOW route is
@@ -134,40 +146,45 @@ func (c *Client) GetManagedDatabase(ctx context.Context, id string) (map[string]
 // CAVEAT: this fetches only page 1 (the named-key paginator can't use the
 // auto-paginating doList) - a future list data source must add page iteration.
 func (c *Client) ListManagedDatabases(ctx context.Context) ([]map[string]any, error) {
-	paginator, err := c.doItem(ctx, "GET", "/databases", nil, "managed_databases")
-	if err != nil {
-		return nil, err
-	}
-	dataRaw, ok := paginator["data"].([]any)
-	if !ok {
-		// No data array (empty/unexpected envelope) → empty list, not an error.
-		return []map[string]any{}, nil
-	}
-	out := make([]map[string]any, 0, len(dataRaw))
-	for _, v := range dataRaw {
-		if obj, ok := v.(map[string]any); ok {
-			out = append(out, obj)
-		}
-	}
-	return out, nil
+	// Walks every page of the named paginator (never page 1 only).
+	return c.listNamedPaginatorOpt(ctx, "/databases", "managed_databases", true)
 }
 
 // DeleteManagedDatabase deletes (soft-deletes) the managed database and destroys
-// its backing instance. The row is flipped to status="destroying" and removed, so
-// a subsequent SHOW 404s. A failure (e.g. the backing instance destroy threw, or
-// a primary that still has replicas) is signalled with success:false, so doVoid
-// checks the flag. Reused by the replica resource.
+// its backing instance in a single attempt (no replay on 5xx/lost reply).
 func (c *Client) DeleteManagedDatabase(ctx context.Context, id string) error {
 	if id == "" {
 		return fmt.Errorf("DeleteManagedDatabase: empty id")
 	}
-	return c.doVoid(ctx, "DELETE", "/database/"+url.PathEscape(id), nil)
+	return c.doVoidOnce(ctx, "DELETE", "/database/"+url.PathEscape(id), nil)
+}
+
+// DeleteManagedDatabaseWithBackups is DeleteManagedDatabase with the optional
+// delete_backups body field (3.4.3): true also deletes the database's backups
+// once the VM is gone; false (the default) keeps them. The field is omitted
+// when false so the request is identical to a plain delete. It returns the
+// answer's "backups" object ({deleted, remaining, reason?}) when the answer
+// carries one, else nil. Sent in a single attempt.
+func (c *Client) DeleteManagedDatabaseWithBackups(ctx context.Context, id string, deleteBackups bool) (map[string]any, error) {
+	if id == "" {
+		return nil, fmt.Errorf("DeleteManagedDatabase: empty id")
+	}
+	var body any
+	if deleteBackups {
+		body = map[string]any{"delete_backups": true}
+	}
+	top, err := c.doItemOnce(ctx, "DELETE", "/database/"+url.PathEscape(id), body, "")
+	if err != nil {
+		return nil, err
+	}
+	backups, _ := top["backups"].(map[string]any)
+	return backups, nil
 }
 
 // ResizeManagedDatabase changes the plan of a managed database in place via PATCH
 // /database/{id}/resize {db_plan_id}. The controller updates db_plan_id on the row
-// (and the backing instance) and dispatches a fire-and-forget configure task, so
-// this is SYNC from the API's view (no status flip / waiter). The new plan storage
+// (and the backing instance) and queues a configure task, so this call returns
+// before the new size is proven (use ResizeManagedDatabaseAndWait). The new plan storage
 // must be >= the current plan's, and the engine must be supported by the new plan,
 // else the controller returns 200 success:false (surfaced by doItem). The
 // "managed_database" envelope is unwrapped.
@@ -175,58 +192,76 @@ func (c *Client) ResizeManagedDatabase(ctx context.Context, id string, body map[
 	if id == "" {
 		return nil, fmt.Errorf("ResizeManagedDatabase: empty id")
 	}
-	return c.doItem(ctx, "PATCH", "/database/"+url.PathEscape(id)+"/resize", body, "managed_database")
+	return c.doItemOnce(ctx, "PATCH", "/database/"+url.PathEscape(id)+"/resize", body, "managed_database")
 }
 
 // RestartManagedDatabase restarts the database engine via POST
-// /database/{id}/restart. It is a stateless action (dispatches a slave task,
-// returns {success,message}); a failure surfaces as success:false (doVoid).
+// /database/{id}/restart in a single attempt (replaying could restart the
+// engine multiple times).
 func (c *Client) RestartManagedDatabase(ctx context.Context, id string) error {
 	if id == "" {
 		return fmt.Errorf("RestartManagedDatabase: empty id")
 	}
-	return c.doVoid(ctx, "POST", "/database/"+url.PathEscape(id)+"/restart", nil)
+	return c.doVoidOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/restart", nil)
 }
 
 // ResetManagedDatabasePassword resets the admin password via POST
-// /database/{id}/reset-password. This is the ONLY endpoint that returns a
-// cleartext password: {success,message,password:"<new>"}. The top-level "password"
-// field is read with key="" (no wrapper) and returned to the caller, which surfaces
-// it as a Sensitive value. A failure surfaces as success:false (doItem).
+// /database/{id}/reset-password in a single attempt. This is the ONLY endpoint
+// that returns a cleartext password: {success,message,password:"<new>"}.
 func (c *Client) ResetManagedDatabasePassword(ctx context.Context, id string) (map[string]any, error) {
 	if id == "" {
 		return nil, fmt.Errorf("ResetManagedDatabasePassword: empty id")
 	}
-	return c.doItem(ctx, "POST", "/database/"+url.PathEscape(id)+"/reset-password", nil, "")
+	return c.doItemOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/reset-password", nil, "")
 }
 
-// UpgradeManagedDatabase performs an in-place engine version upgrade via POST
-// /database/{id}/upgrade, body {target_version (req, string)}. Controller-verified
-// (ManagedDatabaseService::upgradeVersion): the target must be a version offered
-// for the database's engine AND version_compare() strictly HIGHER than the
-// current engine_version (no downgrade, no re-apply of the same version); a
-// backing instance must exist, and a pre-upgrade backup is taken first (its
-// failure aborts the upgrade before anything is sent to the hypervisor).
-//
-// CRITICAL timing note (documented concern, not a bug in this provider): the
-// row's engine_version column is updated to the target SYNCHRONOUSLY, the
-// moment the hypervisor ACCEPTS the upgrade command - not once the engine
-// upgrade actually finishes running on the box. There is no task_id in the
-// response and the UserApi SHOW does not eager-load the tasks[] relation (unlike
-// iaas_kubernetes_cluster's upgrade, which polls an embedded task), so real
-// completion on the box is NOT independently observable through this API: a
-// slave-side failure only surfaces later, asynchronously, as last_error /
-// error_acknowledged=false on a subsequent SHOW (see last_error/error_acknowledged
-// on managedDatabaseModel). A synchronous validation failure (unsupported/
-// not-higher version, missing instance, backup failure, hypervisor rejects the
-// command) surfaces immediately as success:false (doVoid/C3).
+// ManagedDatabaseUpgradeResult carries the task_id and message returned when
+// the panel queues an asynchronous engine version upgrade.
+type ManagedDatabaseUpgradeResult struct {
+	TaskID  string
+	Message string
+}
+
+// UpgradeManagedDatabase starts an asynchronous in-place engine version upgrade
+// via POST /database/{id}/upgrade, body {target_version}. Validation runs
+// synchronously and returns {success, message, task_id}; the panel then checks
+// the server and takes a backup first (status stays "active"), moves status to
+// "upgrading" during the upgrade itself, and updates engine_version only once
+// the server confirms completion. Use UpgradeManagedDatabaseWithOptions to get
+// the task_id, message, or to attach a parameter_group_id for the target version.
 func (c *Client) UpgradeManagedDatabase(ctx context.Context, id, targetVersion string) error {
+	_, err := c.UpgradeManagedDatabaseWithOptions(ctx, id, targetVersion, "")
+	return err
+}
+
+// UpgradeManagedDatabaseWithTask starts an asynchronous engine version upgrade
+// via POST /database/{id}/upgrade in a single attempt (no replay on 5xx/lost
+// reply) and returns the task_id when the API provides one.
+func (c *Client) UpgradeManagedDatabaseWithTask(ctx context.Context, id, targetVersion string) (string, error) {
+	res, err := c.UpgradeManagedDatabaseWithOptions(ctx, id, targetVersion, "")
+	return res.TaskID, err
+}
+
+// UpgradeManagedDatabaseWithOptions starts an asynchronous engine version
+// upgrade via POST /database/{id}/upgrade in a single attempt (no replay on
+// 5xx/lost reply). When parameterGroupID is non-empty it is sent as
+// parameter_group_id so the panel accepts switching from a version-pinned group
+// (the panel only attaches it; apply it afterwards with restart consent).
+func (c *Client) UpgradeManagedDatabaseWithOptions(ctx context.Context, id, targetVersion, parameterGroupID string) (ManagedDatabaseUpgradeResult, error) {
 	if id == "" {
-		return fmt.Errorf("UpgradeManagedDatabase: empty id")
+		return ManagedDatabaseUpgradeResult{}, fmt.Errorf("UpgradeManagedDatabase: empty id")
 	}
-	return c.doVoid(ctx, "POST", "/database/"+url.PathEscape(id)+"/upgrade", map[string]any{
-		"target_version": targetVersion,
-	})
+	body := map[string]any{"target_version": targetVersion}
+	if parameterGroupID != "" {
+		body["parameter_group_id"] = parameterGroupID
+	}
+	top, err := c.doItemOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/upgrade", body, "")
+	if err != nil {
+		return ManagedDatabaseUpgradeResult{}, wrapUncertainWrite("managed database upgrade", err)
+	}
+	taskID, _ := top["task_id"].(string)
+	message, _ := top["message"].(string)
+	return ManagedDatabaseUpgradeResult{TaskID: taskID, Message: message}, nil
 }
 
 // RetryManagedDatabase retries a failed deployment via POST /database/{id}/retry.
@@ -250,7 +285,17 @@ func (c *Client) RetryManagedDatabase(ctx context.Context, id string) error {
 	if id == "" {
 		return fmt.Errorf("RetryManagedDatabase: empty id")
 	}
-	return c.doVoid(ctx, "POST", "/database/"+url.PathEscape(id)+"/retry", nil)
+	return c.doVoidOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/retry", nil)
+}
+
+// RetryManagedDatabaseWithOptions invokes POST /database/{id}/retry passing confirm_data_loss unchanged.
+func (c *Client) RetryManagedDatabaseWithOptions(ctx context.Context, id string, confirmDataLoss bool) error {
+	if id == "" {
+		return fmt.Errorf("RetryManagedDatabaseWithOptions: empty id")
+	}
+	return c.doVoidOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/retry", map[string]any{
+		"confirm_data_loss": confirmDataLoss,
+	})
 }
 
 // AcknowledgeManagedDatabaseError clears the database's alert state via POST
@@ -290,7 +335,7 @@ func (c *Client) ResyncManagedDatabaseReplicas(ctx context.Context, id string) e
 	if id == "" {
 		return fmt.Errorf("ResyncManagedDatabaseReplicas: empty id")
 	}
-	return c.doVoid(ctx, "POST", "/database/"+url.PathEscape(id)+"/resync-replicas", nil)
+	return c.doVoidOnce(ctx, "POST", "/database/"+url.PathEscape(id)+"/resync-replicas", nil)
 }
 
 // CreateDatabaseReplica creates a read replica of the primary managed database
@@ -305,5 +350,19 @@ func (c *Client) CreateDatabaseReplica(ctx context.Context, primaryID string, bo
 	if primaryID == "" {
 		return nil, fmt.Errorf("CreateDatabaseReplica: empty primary id")
 	}
-	return c.doItem(ctx, "POST", "/database/"+url.PathEscape(primaryID)+"/replica", body, "replica")
+	item, err := c.doItemOnce(ctx, "POST", "/database/"+url.PathEscape(primaryID)+"/replica", body, "replica")
+	return item, wrapUncertainWrite("database replica create", err)
+}
+
+// wrapUncertainWrite adds guidance when a single-attempt write fails with a
+// transport error or lost reply (non-APIError).
+func wrapUncertainWrite(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return err
+	}
+	return fmt.Errorf("%s failed without a clear reply; it may have been created or started, check the panel (databases and tasks) before retrying: %w", op, err)
 }

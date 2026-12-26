@@ -33,7 +33,7 @@ func TestMicrovmImagesToListFiltersWithoutLeakingSource(t *testing.T) {
 func TestMicrovmCatalogStateMapsNestedCatalog(t *testing.T) {
 	catalog := map[string]any{
 		"locations": []any{map[string]any{
-			"id": "location-1", "name": "Amsterdam", "country": "NL", "available": true, "locked": false,
+			"id": "location-1", "slug": "ams", "name": "Amsterdam", "country": "NL", "available": true, "locked": false,
 			"plans": []any{map[string]any{"id": "plan-1", "name": "Small", "vcpu": 2, "mem_mib": 1024, "disk_gib": 10, "price_vcpu_second": "0.001", "price_mib_second": 0.0001, "price_disk_gib_hour": 0.01, "price_runner_minute": 0}},
 		}},
 		"images":          []any{map[string]any{"id": "image-1", "name": "base", "is_base": true, "status": "ready", "exposed_ports": []any{8080.0}}},
@@ -47,6 +47,10 @@ func TestMicrovmCatalogStateMapsNestedCatalog(t *testing.T) {
 	}
 	if len(state.Locations.Elements()) != 1 || len(state.Images.Elements()) != 1 || len(state.SecurityGroups.Elements()) != 1 || len(state.VPCSubnets.Elements()) != 1 {
 		t.Fatalf("state lists were not populated: %#v", state)
+	}
+	location := state.Locations.Elements()[0].(types.Object).Attributes()
+	if !types.StringValue("ams").Equal(location["slug"]) {
+		t.Fatalf("catalog location lost its slug: %v", location)
 	}
 	limits := state.Limits.Attributes()
 	if limits["max_lifetime_seconds"].(types.Int64).ValueInt64() != 28800 || limits["max_microvms"].(types.Int64).ValueInt64() != 5 {

@@ -9,7 +9,7 @@
 # Managed databases are a billed add-on - billing must be enabled on the account.
 resource "iaas_managed_database" "primary" {
   name           = "app-prod-db"
-  engine         = "mysql" # mysql | mariadb | postgresql
+  engine         = "mysql" # mysql | mariadb | postgresql | valkey | redis
   engine_version = "8.0"   # raise this in place to upgrade (target must be higher)
   db_plan_id     = "00000000-0000-0000-0000-000000000000" # an enabled db_plan supporting the engine
   vpc_id         = "11111111-1111-1111-1111-111111111111"
@@ -28,7 +28,7 @@ resource "iaas_managed_database" "primary" {
 
   timeouts {
     create = "30m"
-    update = "15m" # sizes the engine_version upgrade wait
+    update = "30m" # bounds the resize and engine_version upgrade waits
     delete = "30m"
   }
 }
@@ -55,4 +55,23 @@ output "db_password" {
 # error_acknowledged is false while an unacknowledged failure is outstanding.
 output "db_last_error" {
   value = iaas_managed_database.primary.last_error
+}
+
+# A managed Valkey cache ("redis" works the same way). The three cache arguments
+# are set at create; changing one forces a new resource. A public subnet always
+# requires TLS. ACL users of a cache are managed in the panel.
+resource "iaas_managed_database" "cache" {
+  name             = "app-cache"
+  engine           = "valkey"
+  engine_version   = "8.1"
+  db_plan_id       = "33333333-3333-3333-3333-333333333333" # an enabled db_plan supporting valkey
+  vpc_id           = "11111111-1111-1111-1111-111111111111"
+  vpc_subnet_id    = "22222222-2222-2222-2222-222222222222"
+  persistence_mode = "rdb"      # rdb (default) | rdb+aof | none
+  tls_mode         = "required" # optional (default) | required (port 6380 only)
+}
+
+# 6380 when TLS is required, else 6379.
+output "cache_port" {
+  value = iaas_managed_database.cache.port
 }

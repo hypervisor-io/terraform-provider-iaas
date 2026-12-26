@@ -111,22 +111,8 @@ func (c *Client) GetLoadBalancer(ctx context.Context, id string) (map[string]any
 // CAVEAT: this fetches only page 1 (the named-key paginator can't use the
 // auto-paginating doList) - a future list data source must add page iteration.
 func (c *Client) ListLoadBalancers(ctx context.Context) ([]map[string]any, error) {
-	paginator, err := c.doItem(ctx, "GET", "/load-balancers", nil, "load_balancers")
-	if err != nil {
-		return nil, err
-	}
-	dataRaw, ok := paginator["data"].([]any)
-	if !ok {
-		// No data array (empty/unexpected envelope) → empty list, not an error.
-		return []map[string]any{}, nil
-	}
-	out := make([]map[string]any, 0, len(dataRaw))
-	for _, v := range dataRaw {
-		if obj, ok := v.(map[string]any); ok {
-			out = append(out, obj)
-		}
-	}
-	return out, nil
+	// Walks every page of the named paginator (never page 1 only).
+	return c.listNamedPaginatorOpt(ctx, "/load-balancers", "load_balancers", true)
 }
 
 // DeleteLoadBalancer deletes (soft-deletes) the load balancer and destroys its

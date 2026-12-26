@@ -66,29 +66,8 @@ func (c *Client) ListNotificationChannels(ctx context.Context) ([]map[string]any
 	// doList only handles top-level "data" or bare arrays; it cannot reach a
 	// "data" nested inside a named key. We use doItem to get the paginator
 	// object, then extract its "data" slice manually.
-	paginatorObj, err := c.doItem(ctx, "GET", "/notification-channels", nil, "channels")
-	if err != nil {
-		return nil, err
-	}
-
-	dataRaw, ok := paginatorObj["data"]
-	if !ok {
-		// Empty or unexpected shape - return empty slice rather than error.
-		return []map[string]any{}, nil
-	}
-	dataSlice, ok := dataRaw.([]any)
-	if !ok {
-		return nil, fmt.Errorf("ListNotificationChannels: 'channels.data' is not an array (got %T)", dataRaw)
-	}
-	items := make([]map[string]any, 0, len(dataSlice))
-	for i, v := range dataSlice {
-		obj, ok := v.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("ListNotificationChannels: channels.data[%d] is not an object (got %T)", i, v)
-		}
-		items = append(items, obj)
-	}
-	return items, nil
+	// Walks every page of the named paginator (never page 1 only).
+	return c.listNamedPaginatorOpt(ctx, "/notification-channels", "channels", true)
 }
 
 // CreateNotificationChannel creates a new notification channel. The body must
