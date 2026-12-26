@@ -269,6 +269,7 @@ func (p *IaasProvider) Resources(_ context.Context) []func() resource.Resource {
 		resources.NewMicrovmMcpServerResource,
 		resources.NewMicrovmSnapshotResource,
 		resources.NewSandboxVolumeResource,
+		resources.NewDesktopResource,
 	}
 }
 
