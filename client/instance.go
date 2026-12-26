@@ -91,6 +91,23 @@ func (c *Client) CreateCSInstanceWithKey(ctx context.Context, body map[string]an
 	})
 }
 
+// CreateCSInstanceEnvelopeWithKey is CreateCSInstanceWithKey but returns the FULL
+// create envelope (key "") instead of just the "instance" sub-object. The
+// envelope carries {success, message, instance:{id}, desktop?}. It is the create
+// seam a caller uses when it sent the optional create-time "desktop" object and
+// must read the top-level "desktop" the platform adds on success - whose
+// "password" is a ONE-TIME portal password (only when a new desktop user was
+// created) that no later GET returns, so it must be captured here. The
+// Idempotency-Key handling is identical to CreateCSInstanceWithKey.
+func (c *Client) CreateCSInstanceEnvelopeWithKey(ctx context.Context, body map[string]any, idemKey string) (map[string]any, error) {
+	if idemKey == "" {
+		idemKey = newUUIDv4()
+	}
+	return c.doItemWithHeaders(ctx, "POST", "/cloud-service/instances", body, "", map[string]string{
+		"Idempotency-Key": idemKey,
+	})
+}
+
 // DeployInstance performs PHASE 2: it deploys the OS onto an already-created
 // instance and returns the bare envelope carrying the top-level task_id. The
 // caller reads obj["task_id"] and polls GetInstanceTask until the task completes.

@@ -162,3 +162,19 @@ func TestDecodeItem_MalformedJSON(t *testing.T) {
 		t.Fatal("decodeItem: expected error for malformed JSON, got nil")
 	}
 }
+
+// TestDecodeItem_EmptyBody verifies a 204 No Content (empty or whitespace-only
+// body) is a success with an empty envelope, not a JSON parse error. The
+// desktop PUT/DELETE/retry/session and desktop-user status/delete endpoints
+// answer 204 with no body.
+func TestDecodeItem_EmptyBody(t *testing.T) {
+	for _, body := range [][]byte{nil, {}, []byte("   "), []byte("\n")} {
+		obj, err := decodeItem(body, "")
+		if err != nil {
+			t.Fatalf("decodeItem(%q) returned error: %v", body, err)
+		}
+		if len(obj) != 0 {
+			t.Errorf("decodeItem(%q) = %v; want an empty object", body, obj)
+		}
+	}
+}

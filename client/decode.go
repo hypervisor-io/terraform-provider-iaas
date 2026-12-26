@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -18,6 +19,15 @@ import (
 //   - If the key is absent, the whole top-level map is returned so that
 //     callers can detect the missing id (VPC create: {"success":true,"message":"queued"}).
 func decodeItem(body []byte, key string) (map[string]any, error) {
+	// An empty 2xx body (HTTP 204 No Content, used by the desktop settings,
+	// disable, retry, end-session and desktop-user status/delete endpoints) is
+	// a success with no envelope: return an empty object so doVoid sees no
+	// success:false flag and a doItem caller reads a missing key rather than a
+	// JSON parse error.
+	if len(bytes.TrimSpace(body)) == 0 {
+		return map[string]any{}, nil
+	}
+
 	var top map[string]any
 	if err := json.Unmarshal(body, &top); err != nil {
 		return nil, fmt.Errorf("decoding response: %w", err)
