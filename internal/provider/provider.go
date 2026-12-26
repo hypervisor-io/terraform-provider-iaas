@@ -269,6 +269,7 @@ func (p *IaasProvider) Resources(_ context.Context) []func() resource.Resource {
 		resources.NewMicrovmMcpServerResource,
 		resources.NewMicrovmSnapshotResource,
 		resources.NewSandboxVolumeResource,
+		resources.NewDesktopResource,
 	}
 }
 
@@ -298,6 +299,9 @@ func (p *IaasProvider) DataSources(_ context.Context) []func() datasource.DataSo
 		datasources.NewMicrovmCatalogDataSource,
 		datasources.NewMicrovmSnapshotsDataSource,
 		datasources.NewSandboxVolumesDataSource,
+		datasources.NewDesktopDataSource,
+		datasources.NewDesktopsDataSource,
+		datasources.NewDesktopUsersDataSource,
 		datasources.NewWebhookEventKindsDataSource,
 		datasources.NewPlatformVersionDataSource,
 		datasources.NewBillingAccountDataSource,

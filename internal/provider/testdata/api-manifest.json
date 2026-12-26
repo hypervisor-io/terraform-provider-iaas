@@ -4313,15 +4313,15 @@
       "method": "POST",
       "path": "/api/v1/instances",
       "surface": "admin",
-      "contract_notes": "409 address_reservation_busy with success:false, reason and message and a Retry-After: 1 header when the addresses cannot be reserved because another request is reserving from the same pool at the same moment and the database kept reporting a concurrency conflict after three short retries; nothing is created (no instance, address, billing row or task), repeat the same request after the wait. A database failure never returns SQL text, table or database names: 500 database_error, or 409 concurrent_update_retry for a retryable concurrency conflict, with a fixed sentence. Hostname is checked as a host name (RFC 1123) wherever it is accepted: letters, digits and hyphens, dots between labels, each label 1-63 characters, no hyphen at the start or end of a label, 253 characters in all; upper case and a single label are accepted, an underscore or any other character is not, and one trailing dot is accepted and removed. A refused value answers 422 with reason invalid_hostname and errors.hostname (the set-hostname endpoint answers its standard 422 with message and errors). A hostname equal to the one already stored is always accepted. Before this a value the guest cannot use (for example one with a semicolon) was stored and the guest kept its image default name. No request or response field changed; the OpenTofu provider and MCP server send the value unchanged and need no change. Documentation only (SMTP-BLOCK): the description now lists 409 concurrent_update_retry (Retry-After: 1; the request changed nothing before the answer, repeat after the wait) and both API introductions carry an 'Answers any write route can give' section for concurrent_update_retry and address_reservation_busy. No field changed. IMAGE-BOOT-MODE (additive, optional request field, no path or verb changed): `firmware` (bios or uefi) chooses the firmware of the instance at deploy; omitted keeps the instance's own (bios for a new instance), except that an image that starts with one firmware only decides it (a bios image gives bios, a uefi image gives uefi), so billing modules and other callers that cannot choose are never refused for that. A choice the image (boot_mode bios, uefi or uefi_bios, on the image) cannot start is refused with 422 reason firmware_unsupported_by_image and errors.firmware; any other value is 422 invalid_firmware. Nothing is changed on a refusal. When a reinstall moves a UEFI server to BIOS (an image that starts with BIOS only), the answer carries an additive `notice` (customer-safe text, mentions Secure Boot when it was on) and the task log holds the same line. The panel no longer switches the firmware by itself (the automatic UEFI of 3.3.9.7 is retired). The OpenTofu provider and the MCP server do not model the admin create; nothing to change there. Optional Idempotency-Key header (idempotency.admin): 1-255 characters, kept 24 hours, scoped to the calling API token (two tokens never share a key). The same key with the same body replays the first 2xx answer with `Idempotent-Replayed: true` and runs nothing; the same key with a different body answers 422 `idempotency_key_reused`; the same key while the first call is still running answers 409 `idempotency_in_progress` with `Retry-After: 5`; a refusal or an exception releases the key, but an answer that kept a resource (503 with a reason ending `_dispatch_unconfirmed`) is replayed, not released: poll the resource before creating again. The processing lock lasts 10 minutes. No header, no change. Same behaviour as the customer API. CLOUD-DRIVE-GATE: a node that reported (heartbeat system.cloud_drive for Linux guests, system.cloud_drive_windows for Windows guests) it cannot build the cloud-init disk this guest needs is refused with 409 {success:false, reason:node_cloud_drive_unavailable, message naming the missing commands} before anything is created, written or sent; automatic placement skips such nodes and an explicit node is refused. A node that does not report the capability (older agent) is never refused. Additive typed 409; no request or response field changed. For a VPC with customer routing intent, candidate placement excludes members lacking active status, a metrics heartbeat or strict boolean custom-routing support; instance create, deploy, VPC attach, migration and gateway placement onto an incapable member are refused with HTTP 409 vpc_route_tables_unavailable, preserving enforced routing on capable members.",
+      "contract_notes": "409 address_reservation_busy with success:false, reason and message and a Retry-After: 1 header when the addresses cannot be reserved because another request is reserving from the same pool at the same moment and the database kept reporting a concurrency conflict after three short retries; nothing is created (no instance, address, billing row or task), repeat the same request after the wait. A database failure never returns SQL text, table or database names: 500 database_error, or 409 concurrent_update_retry for a retryable concurrency conflict, with a fixed sentence. Hostname is checked as a host name (RFC 1123) wherever it is accepted: letters, digits and hyphens, dots between labels, each label 1-63 characters, no hyphen at the start or end of a label, 253 characters in all; upper case and a single label are accepted, an underscore or any other character is not, and one trailing dot is accepted and removed. A refused value answers 422 with reason invalid_hostname and errors.hostname (the set-hostname endpoint answers its standard 422 with message and errors). A hostname equal to the one already stored is always accepted. Before this a value the guest cannot use (for example one with a semicolon) was stored and the guest kept its image default name. No request or response field changed; the OpenTofu provider and MCP server send the value unchanged and need no change. Documentation only (SMTP-BLOCK): the description now lists 409 concurrent_update_retry (Retry-After: 1; the request changed nothing before the answer, repeat after the wait) and both API introductions carry an 'Answers any write route can give' section for concurrent_update_retry and address_reservation_busy. No field changed. IMAGE-BOOT-MODE (additive, optional request field, no path or verb changed): `firmware` (bios or uefi) chooses the firmware of the instance at deploy; omitted keeps the instance's own (bios for a new instance), except that an image that starts with one firmware only decides it (a bios image gives bios, a uefi image gives uefi), so billing modules and other callers that cannot choose are never refused for that. A choice the image (boot_mode bios, uefi or uefi_bios, on the image) cannot start is refused with 422 reason firmware_unsupported_by_image and errors.firmware; any other value is 422 invalid_firmware. Nothing is changed on a refusal. When a reinstall moves a UEFI server to BIOS (an image that starts with BIOS only), the answer carries an additive `notice` (customer-safe text, mentions Secure Boot when it was on) and the task log holds the same line. The panel no longer switches the firmware by itself (the automatic UEFI of 3.3.9.7 is retired). The OpenTofu provider and the MCP server do not model the admin create; nothing to change there. Optional Idempotency-Key header (idempotency.admin): 1-255 characters, kept 24 hours, scoped to the calling API token (two tokens never share a key). The same key with the same body replays the first 2xx answer with `Idempotent-Replayed: true` and runs nothing; the same key with a different body answers 422 `idempotency_key_reused`; the same key while the first call is still running answers 409 `idempotency_in_progress` with `Retry-After: 5`; a refusal or an exception releases the key, but an answer that kept a resource (503 with a reason ending `_dispatch_unconfirmed`) is replayed, not released: poll the resource before creating again. The processing lock lasts 10 minutes. No header, no change. Same behaviour as the customer API. CLOUD-DRIVE-GATE: a node that reported (heartbeat system.cloud_drive for Linux guests, system.cloud_drive_windows for Windows guests) it cannot build the cloud-init disk this guest needs is refused with 409 {success:false, reason:node_cloud_drive_unavailable, message naming the missing commands} before anything is created, written or sent; automatic placement skips such nodes and an explicit node is refused. A node that does not report the capability (older agent) is never refused. Additive typed 409; no request or response field changed. For a VPC with customer routing intent, candidate placement excludes members lacking active status, a metrics heartbeat or strict boolean custom-routing support; instance create, deploy, VPC attach, migration and gateway placement onto an incapable member are refused with HTTP 409 vpc_route_tables_unavailable, preserving enforced routing on capable members. 3.5.6 create extras: optional security_group_ids (array of UUIDs, max 10 distinct, owned by the target customer account owner; global/foreign/unknown groups answer 422 security_group_not_attachable, more than 10 answers 422 max_security_groups_exceeded, nothing is created; attached before deploy via SecurityGroupService::attachToInstance, rollback leaves no instance_security_group row).",
       "opentofu": {
         "status": "excluded",
-        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints. Admin create answers 422 with a top-level capacity reason. Optional boolean enable_vnc (strict JSON boolean, 422 otherwise) sets the console explicitly; when omitted a boot ISO auto-enables VNC and a no-media create leaves it off. Optional string external_reference (max 191) makes a repeated create for the same user and reference return the existing instance. The OpenTofu provider and MCP server do not model these fields yet (consumer work deferred).",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints. Admin create answers 422 with a top-level capacity reason. Optional boolean enable_vnc (strict JSON boolean, 422 otherwise) sets the console explicitly; when omitted a boot ISO auto-enables VNC and a no-media create leaves it off. Optional string external_reference (max 191) makes a repeated create for the same user and reference return the existing instance. The OpenTofu provider and MCP server do not model these fields yet (consumer work deferred). Optional security_group_ids is added in 3.5.6 and is not yet modeled by this consumer.",
         "notes": "Explicit pre-dispatch image_not_ready or image_no_space refusal answers 409 with the typed reason and a message (image_no_space: the node has no room for the image right now, try later or choose another location). IMAGE-SPACE-GUARD adds a reason value only: no contract change for the provider or the MCP server. Existing instances survive; new direct/order-time creates roll back. Legacy reason-less replies remain ambiguous. Existing generic API-error handling retains HTTP status and the retry message; machine reason remains an HTTP-body field, not a separate consumer result field. No request or success schema change. Admin create refusals for a location whose servers were refused for different reasons keep the priority winner as `reason` and add a `data.reasons` array (distinct codes, most actionable first) with a message naming each server; admin api/v1 is excluded for the OpenTofu provider and the MCP server, which do not read this field."
       },
       "mcp": {
         "status": "excluded",
-        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist. Admin create answers 422 with a top-level capacity reason. Optional boolean enable_vnc (strict JSON boolean, 422 otherwise) sets the console explicitly; when omitted a boot ISO auto-enables VNC and a no-media create leaves it off. Optional string external_reference (max 191) makes a repeated create for the same user and reference return the existing instance. The OpenTofu provider and MCP server do not model these fields yet (consumer work deferred).",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist. Admin create answers 422 with a top-level capacity reason. Optional boolean enable_vnc (strict JSON boolean, 422 otherwise) sets the console explicitly; when omitted a boot ISO auto-enables VNC and a no-media create leaves it off. Optional string external_reference (max 191) makes a repeated create for the same user and reference return the existing instance. The OpenTofu provider and MCP server do not model these fields yet (consumer work deferred). Optional security_group_ids is added in 3.5.6 and is not yet modeled by this consumer.",
         "notes": "Explicit pre-dispatch image_not_ready or image_no_space refusal answers 409 with the typed reason and a message (image_no_space: the node has no room for the image right now, try later or choose another location). IMAGE-SPACE-GUARD adds a reason value only: no contract change for the provider or the MCP server. Existing instances survive; new direct/order-time creates roll back. Legacy reason-less replies remain ambiguous. Existing generic API-error handling retains HTTP status and the retry message; machine reason remains an HTTP-body field, not a separate consumer result field. No request or success schema change. Admin create refusals for a location whose servers were refused for different reasons keep the priority winner as `reason` and add a `data.reasons` array (distinct codes, most actionable first) with a message naming each server; admin api/v1 is excluded for the OpenTofu provider and the MCP server, which do not read this field."
       }
     },
@@ -9530,16 +9530,16 @@
       "method": "POST",
       "path": "/api/cloud-service/instances",
       "surface": "user",
-      "contract_notes": "A refusal that is about one field also names it under errors, additive: reason location_unavailable or region_disabled answers errors.location_id, reason storage_backend_not_offered answers errors.plan_id (each with the same sentence as message), so a form can show it under the field. Status, reason and message are unchanged. 409 address_reservation_busy with success:false, reason and message and a Retry-After: 1 header when the addresses cannot be reserved because another request is reserving from the same pool at the same moment and the database kept reporting a concurrency conflict after three short retries; nothing is created (no instance, address, billing row or task), repeat the same request after the wait. A database failure never returns SQL text, table or database names: 500 database_error, or 409 concurrent_update_retry for a retryable concurrency conflict, with a fixed sentence. Hostname is checked as a host name (RFC 1123) wherever it is accepted: letters, digits and hyphens, dots between labels, each label 1-63 characters, no hyphen at the start or end of a label, 253 characters in all; upper case and a single label are accepted, an underscore or any other character is not, and one trailing dot is accepted and removed. A refused value answers 422 with reason invalid_hostname and errors.hostname (the set-hostname endpoint answers its standard 422 with message and errors). A hostname equal to the one already stored is always accepted. Before this a value the guest cannot use (for example one with a semicolon) was stored and the guest kept its image default name. No request or response field changed; the OpenTofu provider and MCP server send the value unchanged and need no change. Placement refusals (3389 REFUSAL-REASON): a create that no server can take answers 422 with success:false, message and the existing reason (unchanged: no_capacity, storage_backend_not_offered, ipv4_not_available and the others); the message is now one true sentence of a closed set instead of the capacity sentence for every cause: the location cannot take new instances right now (no server, or every server down, in maintenance, locked, closed to deployments or at its licence or instance limit), the plan is not available in this location (no server offers its storage, or the placement policy left none), or a real shortage of free resources on available servers (the capacity sentence, only for this). Additive field detail_reason (location_unavailable, plan_not_available or no_capacity) is present only when the sentence is more specific than reason, so an answer that did not change stays byte for byte the same; read detail_reason when present, otherwise reason. Successful creates are unchanged. The OpenTofu provider and the MCP server show the message text unchanged and need no change. Documentation only (SMTP-BLOCK): the description now lists 409 concurrent_update_retry (Retry-After: 1; the request changed nothing before the answer, repeat after the wait) and both API introductions carry an 'Answers any write route can give' section for concurrent_update_retry and address_reservation_busy. No field changed. SEC-TENANT-1: image_id must be an image the account may deploy (its own image, an enabled public catalogue image, or an image of the chosen plan's media groups) and iso_id an ISO it may use; otherwise 422 with reason image_not_available or iso_not_available and errors.image_id or errors.iso_id, before anything is reserved. No field changed; the OpenTofu provider and MCP server send the values unchanged and need no change. Optional Idempotency-Key header (idempotency.strict, 3397): same key + same body within 24 h replays the first 2xx answer (Idempotent-Replayed: true; the stored answer is encrypted) and creates no second instance and no second charge; same key + different body is 422 idempotency_key_reused; same key while the first request still runs is 409 idempotency_in_progress with Retry-After 5; a non-2xx answer releases the key; a 200 answer whose body says success:false (an untyped refusal) also releases the key; the key is scoped to the authenticated user (token owner, a team member has their own) and the route; the record is kept in the cache store only, so a cache flush (the panel update runs cache:clear) or an eviction between the first request and the retry drops it and the retry runs as a new request; no header = unchanged behaviour. The OpenTofu provider and the MCP server send a key on every create. CLOUD-DRIVE-GATE: a host that reported (heartbeat) it cannot prepare the cloud-init disk this guest needs is refused with 409 {success:false, reason:node_cloud_drive_unavailable, message:'This server cannot be set up right now. Contact support.'} before anything is created, written or sent; automatic placement skips such hosts, and a host that does not report the capability (older agent) is never refused. Additive typed 409; no request or response field changed, so the OpenTofu provider and MCP server need no change (they pass the reason and message through). IS-BUGS-343 (cloud service create): four refusals that were HTTP 200 with success:false are typed: 422 quota_exceeded (an account quota is used up), 409 account_busy (the quota lock was contended; repeat), 422 vpc_subnet_full (the chosen private subnet has no free address) and 404 not_found (unknown plan, image or other referenced record); each carries success:false, reason and message, and nothing is created. No request or response field changed; the OpenTofu provider and MCP server treat any non-2xx as an error and need no change. GEM-VPC-ID-ORACLE-344: an unknown vpc_id or vpc_subnet_id, and an id of another account, now answer the same 422 with errors.vpc_id or errors.vpc_subnet_id (\"The selected vpc id is invalid.\"), before anything is reserved. Before this an unknown id was 404 not_found, and another account's id was 422 vpc_subnet_full, 409 vpc_deleting or 200 vpc_not_owned. An owner's own deleting VPC still answers 409 vpc_deleting. No field changed; the OpenTofu provider and MCP server treat any non-2xx as an error and need no change. Optional project_id assigns the instance to an authorized project atomically at creation. The returned instance includes project_id. For a VPC with customer routing intent, candidate placement excludes members lacking active status, a metrics heartbeat or strict boolean custom-routing support; instance create, deploy, VPC attach, migration and gateway placement onto an incapable member are refused with HTTP 409 vpc_route_tables_unavailable, preserving enforced routing on capable members.",
+      "contract_notes": "A refusal that is about one field also names it under errors, additive: reason location_unavailable or region_disabled answers errors.location_id, reason storage_backend_not_offered answers errors.plan_id (each with the same sentence as message), so a form can show it under the field. Status, reason and message are unchanged. 409 address_reservation_busy with success:false, reason and message and a Retry-After: 1 header when the addresses cannot be reserved because another request is reserving from the same pool at the same moment and the database kept reporting a concurrency conflict after three short retries; nothing is created (no instance, address, billing row or task), repeat the same request after the wait. A database failure never returns SQL text, table or database names: 500 database_error, or 409 concurrent_update_retry for a retryable concurrency conflict, with a fixed sentence. Hostname is checked as a host name (RFC 1123) wherever it is accepted: letters, digits and hyphens, dots between labels, each label 1-63 characters, no hyphen at the start or end of a label, 253 characters in all; upper case and a single label are accepted, an underscore or any other character is not, and one trailing dot is accepted and removed. A refused value answers 422 with reason invalid_hostname and errors.hostname (the set-hostname endpoint answers its standard 422 with message and errors). A hostname equal to the one already stored is always accepted. Before this a value the guest cannot use (for example one with a semicolon) was stored and the guest kept its image default name. No request or response field changed; the OpenTofu provider and MCP server send the value unchanged and need no change. Placement refusals (3389 REFUSAL-REASON): a create that no server can take answers 422 with success:false, message and the existing reason (unchanged: no_capacity, storage_backend_not_offered, ipv4_not_available and the others); the message is now one true sentence of a closed set instead of the capacity sentence for every cause: the location cannot take new instances right now (no server, or every server down, in maintenance, locked, closed to deployments or at its licence or instance limit), the plan is not available in this location (no server offers its storage, or the placement policy left none), or a real shortage of free resources on available servers (the capacity sentence, only for this). Additive field detail_reason (location_unavailable, plan_not_available or no_capacity) is present only when the sentence is more specific than reason, so an answer that did not change stays byte for byte the same; read detail_reason when present, otherwise reason. Successful creates are unchanged. The OpenTofu provider and the MCP server show the message text unchanged and need no change. Documentation only (SMTP-BLOCK): the description now lists 409 concurrent_update_retry (Retry-After: 1; the request changed nothing before the answer, repeat after the wait) and both API introductions carry an 'Answers any write route can give' section for concurrent_update_retry and address_reservation_busy. No field changed. SEC-TENANT-1: image_id must be an image the account may deploy (its own image, an enabled public catalogue image, or an image of the chosen plan's media groups) and iso_id an ISO it may use; otherwise 422 with reason image_not_available or iso_not_available and errors.image_id or errors.iso_id, before anything is reserved. No field changed; the OpenTofu provider and MCP server send the values unchanged and need no change. Optional Idempotency-Key header (idempotency.strict, 3397): same key + same body within 24 h replays the first 2xx answer (Idempotent-Replayed: true; the stored answer is encrypted) and creates no second instance and no second charge; same key + different body is 422 idempotency_key_reused; same key while the first request still runs is 409 idempotency_in_progress with Retry-After 5; a non-2xx answer releases the key; a 200 answer whose body says success:false (an untyped refusal) also releases the key; the key is scoped to the authenticated user (token owner, a team member has their own) and the route; the record is kept in the cache store only, so a cache flush (the panel update runs cache:clear) or an eviction between the first request and the retry drops it and the retry runs as a new request; no header = unchanged behaviour. The OpenTofu provider and the MCP server send a key on every create. CLOUD-DRIVE-GATE: a host that reported (heartbeat) it cannot prepare the cloud-init disk this guest needs is refused with 409 {success:false, reason:node_cloud_drive_unavailable, message:'This server cannot be set up right now. Contact support.'} before anything is created, written or sent; automatic placement skips such hosts, and a host that does not report the capability (older agent) is never refused. Additive typed 409; no request or response field changed, so the OpenTofu provider and MCP server need no change (they pass the reason and message through). IS-BUGS-343 (cloud service create): four refusals that were HTTP 200 with success:false are typed: 422 quota_exceeded (an account quota is used up), 409 account_busy (the quota lock was contended; repeat), 422 vpc_subnet_full (the chosen private subnet has no free address) and 404 not_found (unknown plan, image or other referenced record); each carries success:false, reason and message, and nothing is created. No request or response field changed; the OpenTofu provider and MCP server treat any non-2xx as an error and need no change. GEM-VPC-ID-ORACLE-344: an unknown vpc_id or vpc_subnet_id, and an id of another account, now answer the same 422 with errors.vpc_id or errors.vpc_subnet_id (\"The selected vpc id is invalid.\"), before anything is reserved. Before this an unknown id was 404 not_found, and another account's id was 422 vpc_subnet_full, 409 vpc_deleting or 200 vpc_not_owned. An owner's own deleting VPC still answers 409 vpc_deleting. No field changed; the OpenTofu provider and MCP server treat any non-2xx as an error and need no change. Optional project_id assigns the instance to an authorized project atomically at creation. The returned instance includes project_id. For a VPC with customer routing intent, candidate placement excludes members lacking active status, a metrics heartbeat or strict boolean custom-routing support; instance create, deploy, VPC attach, migration and gateway placement onto an incapable member are refused with HTTP 409 vpc_route_tables_unavailable, preserving enforced routing on capable members. 3.5.6 create extras: optional request field security_group_ids (array of UUIDs, max 10 distinct, every group owned by the calling account owner; global, foreign or unknown groups answer 422 security_group_not_attachable, more than 10 answers 422 max_security_groups_exceeded, both add errors.security_group_ids, nothing is created; groups are attached through SecurityGroupService::attachToInstance before deploy/boot on KVM and Proxmox, and rollback leaves no instance_security_group row). Optional request field desktop (object: mode managed|existing, user new|desktop user UUID, username/display_name, admin, windows_username/windows_password/windows_domain for existing mode) enables desktop access for the new Windows server once ready; requires image_id to be a Windows image; feature off or non-Windows image answers 422 not_available, bad input answers 422 invalid_request, nothing is created. Success response gains desktop {state, password? (shown once, Cache-Control: no-store), warning?} when desktop is requested; setup runs asynchronously and is polled with GET /api/instance/{user_instanceId}/desktop; a failed desktop setup never fails the server create. The OpenTofu provider covers security_group_ids as iaas_instance.security_group_ids (create-only, RequiresReplace) and models desktop access with the iaas_desktop resource (Beta) alongside the instance; the MCP server covers security_group_ids and the Beta desktop object on user.instance.create (one-time desktop password in the tool result).",
       "opentofu": {
         "status": "covered",
         "type": "iaas_instance",
-        "notes": "Customer create refusals: a resource-specific 422 reason (ipv4_not_available, ipv6_not_available, ipv6_subnet_not_available, private_ipv4_not_available, storage_not_sufficient and the like) is answered only when every server in the location was refused for that same reason; for mixed causes the reason is now no_capacity. No request or success schema change; the existing generic error handling keeps the HTTP status and message. Sends an Idempotency-Key header on every create (3397) and re-sends it on timeouts, transport errors and 5xx, and waits out 409 idempotency_in_progress; a create that fails every retry can still leave an instance the state does not know, and a later apply uses a new key."
+        "notes": "Customer create refusals: a resource-specific 422 reason (ipv4_not_available, ipv6_not_available, ipv6_subnet_not_available, private_ipv4_not_available, storage_not_sufficient and the like) is answered only when every server in the location was refused for that same reason; for mixed causes the reason is now no_capacity. No request or success schema change; the existing generic error handling keeps the HTTP status and message. Sends an Idempotency-Key header on every create (3397) and re-sends it on timeouts, transport errors and 5xx, and waits out 409 idempotency_in_progress; a create that fails every retry can still leave an instance the state does not know, and a later apply uses a new key. 3.5.6 optional create fields security_group_ids and desktop are covered: iaas_instance.security_group_ids is create-only and forces replacement; desktop access is the separate iaas_desktop resource (Beta) alongside the instance; image_id is required when desktop is given."
       },
       "mcp": {
         "status": "covered",
         "tool": "user.instance.create",
-        "notes": "Customer create refusals: a resource-specific 422 reason (ipv4_not_available, ipv6_not_available, ipv6_subnet_not_available, private_ipv4_not_available, storage_not_sufficient and the like) is answered only when every server in the location was refused for that same reason; for mixed causes the reason is now no_capacity. No request or success schema change; the existing generic error handling keeps the HTTP status and message. Sends an Idempotency-Key header on every create (3397) and re-sends it on timeouts, transport errors and 5xx, and waits out 409 idempotency_in_progress; a create that fails every retry can still leave an instance the state does not know, and a later apply uses a new key."
+        "notes": "Customer create refusals: a resource-specific 422 reason (ipv4_not_available, ipv6_not_available, ipv6_subnet_not_available, private_ipv4_not_available, storage_not_sufficient and the like) is answered only when every server in the location was refused for that same reason; for mixed causes the reason is now no_capacity. No request or success schema change; the existing generic error handling keeps the HTTP status and message. Sends an Idempotency-Key header on every create (3397) and re-sends it on timeouts, transport errors and 5xx, and waits out 409 idempotency_in_progress; a create that fails every retry can still leave an instance the state does not know, and a later apply uses a new key. 3.5.6 optional create fields are covered: user.instance.create sends security_group_ids and the Beta desktop object (requires image_id; the one-time desktop password is returned in the tool result); a desktop setup failure never fails the server create."
       }
     },
     {
@@ -11820,6 +11820,126 @@
       "mcp": {
         "status": "excluded",
         "reason": "CLI-only fail-closed first-deployment guard; OpenTofu and MCP use the instance create/deploy lifecycle"
+      }
+    },
+    {
+      "id": "user DELETE /api/instance/{user_instanceId}/desktop",
+      "method": "DELETE",
+      "path": "/api/instance/{user_instanceId}/desktop",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Disable desktop access: ends live sessions, removes the desktop row and its passwords, queues a managed Windows account disable, leaves an existing Windows account. Token ability instances:write, permission instances.manage. 204. 404 not_found (feature off, server bind, no desktop).",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktop"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.instance.desktop.disable"
+      }
+    },
+    {
+      "id": "user GET /api/instance/{user_instanceId}/desktop",
+      "method": "GET",
+      "path": "/api/instance/{user_instanceId}/desktop",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Token ability instances:read, permission instances.view; feature off answers 404 reason not_found. 200 {success:true, company_code, available, can_manage, account_left, users:[{id,username,display_name}], desktop: null or {state(preparing|ready|attention), reachable, notice, busy, mode(managed|existing), windows_username, windows_domain, admin, clipboard(both|in|out|off), needs_reset, user:{id,username,display_name,totp,can_edit}|null, session:{client,address,since}|null, firewall:{blocked,port,sources,groups}|null}}. No secrets, no node address, no panel-only browser fields. Poll while state is preparing (about every 10 s).",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktop"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.instance.desktop.get"
+      }
+    },
+    {
+      "id": "user POST /api/instance/{user_instanceId}/desktop",
+      "method": "POST",
+      "path": "/api/instance/{user_instanceId}/desktop",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Enable desktop access. Token ability instances:write, permission instances.manage. Body mode (required: managed|existing), user (required: new|desktop user UUID|keep only when re-entering existing credentials), username (required when user=new, max 64), display_name (max 100), admin (boolean, default false), windows_username (required when mode=existing, max 64), windows_password (required when mode=existing, max 256, never trimmed), windows_domain (max 64). 200 {success:true, password? (only user=new, shown once), warning? (only when an existing Windows account replaced another)} with Cache-Control: no-store. Refusals: 422 invalid_request (validation, unknown/foreign user, bad or duplicate user name, invalid Windows credentials, keep misuse), 422 not_available (server cannot have desktop access), 422 weak_password, 409 not_allowed (already on), 403 not_allowed (member cannot manage the chosen user's servers), 404 not_found (feature off, server bind, no resource). Async: setup queued, poll GET.",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktop"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.instance.desktop.enable"
+      }
+    },
+    {
+      "id": "user PUT /api/instance/{user_instanceId}/desktop",
+      "method": "PUT",
+      "path": "/api/instance/{user_instanceId}/desktop",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Update desktop settings. Token ability instances:write, permission instances.manage. Body clipboard (required: both|in|out|off). 204 on success. 404 not_found (feature off, server bind, no desktop); 422 invalid_request.",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktop"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.instance.desktop.update"
+      }
+    },
+    {
+      "id": "user POST /api/instance/{user_instanceId}/desktop/password",
+      "method": "POST",
+      "path": "/api/instance/{user_instanceId}/desktop/password",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Create a new one-time portal password for the desktop user assigned to this server; all that user's sign-ins end and the user must change it at next sign-in. Token ability instances:write, permission instances.manage. 200 {success:true,password} with Cache-Control: no-store. 404 not_found (feature off, server bind, no desktop, no assigned user); 403 not_allowed (member cannot manage every server that user opens); 503 not_available (password did not persist).",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktop"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.instance.desktop.password"
+      }
+    },
+    {
+      "id": "user POST /api/instance/{user_instanceId}/desktop/retry",
+      "method": "POST",
+      "path": "/api/instance/{user_instanceId}/desktop/retry",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Queue another desktop setup. Token ability instances:write, permission instances.manage. Body reset (optional boolean; confirms a password reset only when desktop.needs_reset is true). 204. 404 not_found; 409 not_allowed (server suspended); 503 not_available (automatic setup unavailable). Async: poll GET.",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktop"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.instance.desktop.retry"
+      }
+    },
+    {
+      "id": "user DELETE /api/instance/{user_instanceId}/desktop/session",
+      "method": "DELETE",
+      "path": "/api/instance/{user_instanceId}/desktop/session",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). End the live desktop session. Token ability instances:write, permission instances.manage. 204. 404 not_found (feature off, server bind, no desktop).",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktop"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.instance.desktop.end_session"
+      }
+    },
+    {
+      "id": "user PUT /api/instance/{user_instanceId}/desktop/user",
+      "method": "PUT",
+      "path": "/api/instance/{user_instanceId}/desktop/user",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Change the desktop user; desktop access stays on. Token ability instances:write, permission instances.manage. Body user (required: new|desktop user UUID), username (required when user=new, max 64), display_name (max 100). 200 {success:true,password?} with Cache-Control: no-store; password only when user=new; assigning the same user changes nothing and returns no password. 404 not_found (feature off, server bind, no desktop); 422 invalid_request; 403 not_allowed (chosen user not manageable). A changed managed Windows account re-prepares asynchronously; poll GET.",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktop"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.instance.desktop.set_user"
       }
     },
     {
@@ -19186,6 +19306,81 @@
         "reason": "Cache clusters are beta; OpenTofu provider and MCP coverage pending GA."
       },
       "contract_notes": "tls_mode of a cache cluster answers disabled (it answered optional, although clusters serve no TLS in this version). tls_mode required on create keeps answering 422 cluster_tls_not_supported. 422 replica_needs_persistence when replicas_per_shard > 0 and the selected parameter group sets persistence_mode to none. 409 idempotency_key_reused when the Idempotency-Key of the request belongs to a cluster that failed or was removed: send the request again with a new key."
+    },
+    {
+      "id": "user GET /api/desktop-users",
+      "method": "GET",
+      "path": "/api/desktop-users",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Paginated list of desktop users the caller may see. Token ability instances:read, permission instances.view. Query search, status (enabled|disabled; unknown matches nothing), totp (on|off; unknown matches nothing), page, per_page (1-100, default 15). 200 {success:true,data:[{id,username,display_name,desktops,last_login_at,totp,enabled,can_manage}],meta:{current_page,last_page,per_page,total}}. 404 not_found when feature off.",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktop_users"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.desktop_user.list"
+      }
+    },
+    {
+      "id": "user DELETE /api/desktop-users/{desktopUserId}",
+      "method": "DELETE",
+      "path": "/api/desktop-users/{desktopUserId}",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Delete a desktop user. Token ability instances:write, permission instances.manage. 204. 404 not_found (feature off, missing/foreign/deleted user); 403 not_allowed (member cannot manage); 409 not_allowed while the user still opens servers (message names them).",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Virtual Desktop (Beta) account-level desktop user deletion is imperative; the OpenTofu provider has no resource or data source for desktop user deletion"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.desktop_user.delete"
+      }
+    },
+    {
+      "id": "user POST /api/desktop-users/{desktopUserId}/password",
+      "method": "POST",
+      "path": "/api/desktop-users/{desktopUserId}/password",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Create a new one-time portal password for one desktop user; all sign-ins of that user end. Token ability instances:write, permission instances.manage. 200 {success:true,password} with Cache-Control: no-store. 404 not_found (feature off, missing/foreign/deleted user); 403 not_allowed (member cannot manage); 503 not_available (password did not persist).",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Virtual Desktop (Beta) account-level desktop user password reset is imperative; the OpenTofu provider has no resource or data source for desktop user password reset"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.desktop_user.password"
+      }
+    },
+    {
+      "id": "user PUT /api/desktop-users/{desktopUserId}/status",
+      "method": "PUT",
+      "path": "/api/desktop-users/{desktopUserId}/status",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Enable or disable a desktop user. Token ability instances:write, permission instances.manage. Body enabled (required boolean). 204; disabling ends all sessions and sign-ins of that user. 404 not_found (feature off, missing/foreign/deleted user); 403 not_allowed (member cannot manage); 422 invalid_request.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "Virtual Desktop (Beta) account-level desktop user status is imperative; the OpenTofu provider has no resource or data source for desktop user status"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.desktop_user.set_status"
+      }
+    },
+    {
+      "id": "user GET /api/desktops",
+      "method": "GET",
+      "path": "/api/desktops",
+      "surface": "user",
+      "contract_notes": "Virtual Desktops (Beta). Paginated list of the account's desktops, oldest first. Token ability instances:read, permission instances.view. Query search, state (ready|preparing|attention|in_use; unknown matches nothing), desktop_user_id, project_id (UUID or unassigned), page, per_page (1-100, default 15). 200 {success:true,data:[{id,instance_id,name,hostname,state,reachable,in_use,user,last_connected_at}],meta:{current_page,last_page,per_page,total}}. 404 not_found when feature off.",
+      "opentofu": {
+        "status": "covered",
+        "type": "iaas_desktops"
+      },
+      "mcp": {
+        "status": "covered",
+        "tool": "user.desktop.list"
+      }
     }
   ]
 }

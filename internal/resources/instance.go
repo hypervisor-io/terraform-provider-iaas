@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -109,6 +110,16 @@ type instanceModel struct {
 	SSHKeys  types.List   `tfsdk:"ssh_keys"`
 	Timezone types.String `tfsdk:"timezone"`
 	Cloudcfg types.String `tfsdk:"cloudcfg"`
+
+	// SecurityGroupIDs are the account's security groups attached at create
+	// time (sent as security_group_ids in the phase-1 create body; the platform
+	// attaches them before any deploy or boot). WRITE-ONLY: SHOW does not
+	// return them, so Create echoes the plan into state and Read preserves the
+	// prior value - the same contract ssh_keys has. Create-only per the
+	// contract: a change forces a new instance (in-place attach/detach lives on
+	// iaas_security_group.instance_ids).
+	SecurityGroupIDs types.Set `tfsdk:"security_group_ids"`
+
 	// Firmware is the optional BIOS or UEFI choice sent with the deploy. Computed too: SHOW returns the
 	// instance's firmware, so it is read back; a change is applied in place through Set Firmware.
 	Firmware types.String `tfsdk:"firmware"`
@@ -230,6 +241,21 @@ func (r *instanceResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 					"configuration and never refreshed. Changing it forces a new resource.",
 				PlanModifiers: []planmodifier.List{
 					listplanmodifier.RequiresReplace(),
+				},
+			},
+			"security_group_ids": schema.SetAttribute{
+				Optional:    true,
+				ElementType: types.StringType,
+				Description: "Optional UUIDs of security groups of the account (at most 10 distinct groups) " +
+					"attached to the instance at create time, before it is deployed or booted; without groups the " +
+					"instance is open on every port. WRITE-ONLY: the API does not return the groups on read, so the " +
+					"value is echoed from configuration and never refreshed. Create-only: changing this forces a new " +
+					"resource; to attach or detach groups on a live instance in place, manage " +
+					"iaas_security_group.instance_ids instead. A group that does not exist, is global, or belongs to " +
+					"another account is refused with 422 security_group_not_attachable and more than 10 groups with " +
+					"422 max_security_groups_exceeded; nothing is created in either case.",
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.RequiresReplace(),
 				},
 			},
 			"timezone": schema.StringAttribute{
@@ -448,6 +474,17 @@ func (r *instanceResource) Create(ctx context.Context, req resource.CreateReques
 	}
 	if !plan.Hostname.IsNull() && !plan.Hostname.IsUnknown() {
 		phase1["hostname"] = plan.Hostname.ValueString()
+	}
+	// security_group_ids: attach the account's groups at create time (before any
+	// deploy or boot). Create-only; sent as an array of UUIDs. An omitted/empty
+	// set sends nothing (the instance is open, or keeps platform defaults).
+	sgIDs, sgDiags := stringsFromSet(ctx, plan.SecurityGroupIDs)
+	resp.Diagnostics.Append(sgDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if len(sgIDs) > 0 {
+		phase1["security_group_ids"] = sgIDs
 	}
 
 	created, err := r.client.CreateCSInstance(ctx, phase1)
@@ -809,7 +846,11 @@ func instanceStateFromAPI(obj map[string]any, prior instanceModel) instanceModel
 		SSHKeys:  prior.SSHKeys,
 		Timezone: prior.Timezone,
 		Cloudcfg: prior.Cloudcfg,
-		Firmware: instanceFirmwareFromAPI(obj, prior.Firmware),
+		// security_group_ids is WRITE-ONLY too (SHOW does not return the create
+		// attachments), so preserve the plan/state value verbatim; in-place
+		// group management lives on iaas_security_group.instance_ids.
+		SecurityGroupIDs: prior.SecurityGroupIDs,
+		Firmware:         instanceFirmwareFromAPI(obj, prior.Firmware),
 
 		// Metadata.
 		Hostname:    stringFromAPI(obj, "hostname", prior.Hostname),
