@@ -31,7 +31,7 @@ func registerPlanCatalog(srv *acctest.MockServer) {
 		func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusOK, []any{
 				map[string]any{"id": "plan-small", "name": "s1.small", "cpu_cores": 1, "ram": 1024, "storage": 25, "bandwidth": 1000},
-				map[string]any{"id": "plan-large", "name": "s1.large", "cpu_cores": 4, "ram": 8192, "storage": 80, "bandwidth": 4000},
+				map[string]any{"id": "plan-large", "name": "s1.large", "dedicated_cpu": true, "cpu_cores": 4, "ram": 8192, "storage": 80, "bandwidth": 4000},
 			})
 		})
 	srv.Handle("GET", "/cloud-service/location/"+planLocationID+"/plan-group/"+planGroup2ID+"/plans",
@@ -64,6 +64,7 @@ data "iaas_plan" "t" {
 				Config: cfg,
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("data.iaas_plan.t", "id", "plan-large"),
+					resource.TestCheckResourceAttr("data.iaas_plan.t", "dedicated_cpu", "true"),
 					resource.TestCheckResourceAttr("data.iaas_plan.t", "cpu_cores", "4"),
 					resource.TestCheckResourceAttr("data.iaas_plan.t", "ram", "8192"),
 					resource.TestCheckResourceAttr("data.iaas_plan.t", "storage", "80"),
@@ -111,7 +112,7 @@ func registerGPUPlanCatalog(srv *acctest.MockServer) {
 	srv.Handle("GET", "/cloud-service/location/"+planLocationID+"/plan-group/"+planGroupID+"/plans",
 		func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusOK, []any{
-				map[string]any{"id": "plan-gpu", "name": "g1.gpu", "cpu_cores": 8, "ram": 32768, "storage": 200, "bandwidth": 4000, "gpu_count": 1,
+				map[string]any{"id": "plan-gpu", "name": "g1.gpu", "dedicated_cpu": false, "cpu_cores": 8, "ram": 32768, "storage": 200, "bandwidth": 4000, "gpu_count": 1,
 					"gpu": map[string]any{"count": 1, "vendor": "nvidia", "vram_min_gb": 24, "mode": "passthrough", "profile": nil,
 						"label": "1 × NVIDIA RTX A5000 · 24 GB", "available": true}},
 				map[string]any{"id": "plan-plain", "name": "g1.plain", "cpu_cores": 1, "ram": 1024, "storage": 25, "bandwidth": 1000, "gpu_count": 0, "gpu": nil},
@@ -144,6 +145,7 @@ data "iaas_plan" "plain" {
 			{
 				Config: cfg,
 				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("data.iaas_plan.gpu", "dedicated_cpu", "false"),
 					resource.TestCheckResourceAttr("data.iaas_plan.gpu", "gpu.count", "1"),
 					resource.TestCheckResourceAttr("data.iaas_plan.gpu", "gpu.vendor", "nvidia"),
 					resource.TestCheckResourceAttr("data.iaas_plan.gpu", "gpu.vram_min_gb", "24"),
@@ -151,6 +153,7 @@ data "iaas_plan" "plain" {
 					resource.TestCheckNoResourceAttr("data.iaas_plan.gpu", "gpu.profile"),
 					resource.TestCheckResourceAttr("data.iaas_plan.gpu", "gpu.label", "1 × NVIDIA RTX A5000 · 24 GB"),
 					resource.TestCheckResourceAttr("data.iaas_plan.gpu", "gpu.available", "true"),
+					resource.TestCheckNoResourceAttr("data.iaas_plan.plain", "dedicated_cpu"),
 					resource.TestCheckNoResourceAttr("data.iaas_plan.plain", "gpu.count"),
 					resource.TestCheckNoResourceAttr("data.iaas_plan.plain", "gpu.label"),
 				),

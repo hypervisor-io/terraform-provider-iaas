@@ -33,16 +33,17 @@ type planDataSource struct {
 // planModel maps the data-source state. location_id + name are required inputs;
 // plan_group is an optional disambiguator; the rest are computed outputs.
 type planModel struct {
-	LocationID  types.String `tfsdk:"location_id"`
-	Name        types.String `tfsdk:"name"`
-	PlanGroup   types.String `tfsdk:"plan_group"`
-	ID          types.String `tfsdk:"id"`
-	CPUCores    types.Int64  `tfsdk:"cpu_cores"`
-	RAM         types.Int64  `tfsdk:"ram"`
-	Storage     types.Int64  `tfsdk:"storage"`
-	Bandwidth   types.Int64  `tfsdk:"bandwidth"`
-	PlanGroupID types.String `tfsdk:"plan_group_id"`
-	GPU         types.Object `tfsdk:"gpu"`
+	LocationID   types.String `tfsdk:"location_id"`
+	Name         types.String `tfsdk:"name"`
+	PlanGroup    types.String `tfsdk:"plan_group"`
+	ID           types.String `tfsdk:"id"`
+	DedicatedCPU types.Bool   `tfsdk:"dedicated_cpu"`
+	CPUCores     types.Int64  `tfsdk:"cpu_cores"`
+	RAM          types.Int64  `tfsdk:"ram"`
+	Storage      types.Int64  `tfsdk:"storage"`
+	Bandwidth    types.Int64  `tfsdk:"bandwidth"`
+	PlanGroupID  types.String `tfsdk:"plan_group_id"`
+	GPU          types.Object `tfsdk:"gpu"`
 }
 
 func (d *planDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -77,6 +78,10 @@ func (d *planDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, r
 			"cpu_cores": schema.Int64Attribute{
 				Computed:    true,
 				Description: "Number of vCPU cores the plan provides.",
+			},
+			"dedicated_cpu": schema.BoolAttribute{
+				Computed:    true,
+				Description: "Whether the plan reserves whole CPU cores for new instances. Null when the panel does not report this setting.",
 			},
 			"ram": schema.Int64Attribute{
 				Computed:    true,
@@ -158,6 +163,10 @@ func (d *planDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 
 	cfg.ID = types.StringValue(strField(match, "id"))
 	cfg.CPUCores = types.Int64Value(int64Field(match, "cpu_cores"))
+	cfg.DedicatedCPU = types.BoolNull()
+	if dedicated, ok := match["dedicated_cpu"].(bool); ok {
+		cfg.DedicatedCPU = types.BoolValue(dedicated)
+	}
 	cfg.RAM = types.Int64Value(int64Field(match, "ram"))
 	cfg.Storage = types.Int64Value(int64Field(match, "storage"))
 	cfg.Bandwidth = types.Int64Value(int64Field(match, "bandwidth"))
