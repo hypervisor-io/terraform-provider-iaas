@@ -47,7 +47,7 @@ output "plan_id" {
 
 - `bandwidth` (Number) Monthly bandwidth allowance the plan provides.
 - `cpu_cores` (Number) Number of vCPU cores the plan provides.
-- `dedicated_cpu` (Boolean) Whether the plan reserves whole CPU cores for new instances. Null when the panel does not report this setting.
+- `dedicated_cpu` (Boolean) Whether the plan reserves whole CPU cores when an instance is created or switches to this plan. Null when the panel does not report this setting.
 - `gpu` (Attributes) The GPU the plan comes with, or null for a plan without a GPU. `label` is the customer-facing description (for example `1 × NVIDIA RTX A5000 · 24 GB`). `available` is true when a server in this location can currently take the plan. (see [below for nested schema](#nestedatt--gpu))
 - `id` (String) UUID of the matched plan.
 - `plan_group_id` (String) UUID of the plan group the matched plan belongs to.

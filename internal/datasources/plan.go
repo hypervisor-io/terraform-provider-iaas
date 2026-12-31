@@ -81,7 +81,7 @@ func (d *planDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, r
 			},
 			"dedicated_cpu": schema.BoolAttribute{
 				Computed:    true,
-				Description: "Whether the plan reserves whole CPU cores for new instances. Null when the panel does not report this setting.",
+				Description: "Whether the plan reserves whole CPU cores when an instance is created or switches to this plan. Null when the panel does not report this setting.",
 			},
 			"ram": schema.Int64Attribute{
 				Computed:    true,
