@@ -187,6 +187,111 @@
   },
   "endpoints": [
     {
+      "id": "admin DELETE /api/v1/certificate/{certificateId}",
+      "method": "DELETE",
+      "path": "/api/v1/certificate/{certificateId}",
+      "surface": "admin",
+      "contract_notes": "Admin twin of the customer certificate endpoints for one account. No answer carries certificate, private_key or chain. An unknown id, or one of a certificate a Kubernetes cluster manages, answers 404 {success:false, reason:not_found}. Refusals are 422 with a reason: certificate_invalid, certificate_limit_reached, certificate_request_invalid, certificate_not_replaceable, certificate_not_retryable, issuing_load_balancer_gone, certificate_in_use.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "destructive/irreversible admin op excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin GET /api/v1/certificate/{certificateId}",
+      "method": "GET",
+      "path": "/api/v1/certificate/{certificateId}",
+      "surface": "admin",
+      "contract_notes": "Admin twin of the customer certificate endpoints for one account. No answer carries certificate, private_key or chain. An unknown id, or one of a certificate a Kubernetes cluster manages, answers 404 {success:false, reason:not_found}. Refusals are 422 with a reason: certificate_invalid, certificate_limit_reached, certificate_request_invalid, certificate_not_replaceable, certificate_not_retryable, issuing_load_balancer_gone, certificate_in_use.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase"
+      }
+    },
+    {
+      "id": "admin PUT /api/v1/certificate/{certificateId}",
+      "method": "PUT",
+      "path": "/api/v1/certificate/{certificateId}",
+      "surface": "admin",
+      "contract_notes": "Admin twin of the customer certificate endpoints for one account. No answer carries certificate, private_key or chain. An unknown id, or one of a certificate a Kubernetes cluster manages, answers 404 {success:false, reason:not_found}. Refusals are 422 with a reason: certificate_invalid, certificate_limit_reached, certificate_request_invalid, certificate_not_replaceable, certificate_not_retryable, issuing_load_balancer_gone, certificate_in_use.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/certificate/{certificateId}/retry",
+      "method": "POST",
+      "path": "/api/v1/certificate/{certificateId}/retry",
+      "surface": "admin",
+      "contract_notes": "Admin twin of the customer certificate endpoints for one account. No answer carries certificate, private_key or chain. An unknown id, or one of a certificate a Kubernetes cluster manages, answers 404 {success:false, reason:not_found}. Refusals are 422 with a reason: certificate_invalid, certificate_limit_reached, certificate_request_invalid, certificate_not_replaceable, certificate_not_retryable, issuing_load_balancer_gone, certificate_in_use.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin GET /api/v1/certificates",
+      "method": "GET",
+      "path": "/api/v1/certificates",
+      "surface": "admin",
+      "contract_notes": "user_id (uuid) is required; a team member's id resolves to the account owner. Without it: 422 on user_id. Refusals are 422 with a reason: certificate_invalid, certificate_limit_reached, certificate_request_invalid, certificate_not_replaceable, certificate_not_retryable, issuing_load_balancer_gone, certificate_in_use.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/certificates",
+      "method": "POST",
+      "path": "/api/v1/certificates",
+      "surface": "admin",
+      "contract_notes": "user_id (uuid) is required; a team member's id resolves to the account owner. Without it: 422 on user_id. Refusals are 422 with a reason: certificate_invalid, certificate_limit_reached, certificate_request_invalid, certificate_not_replaceable, certificate_not_retryable, issuing_load_balancer_gone, certificate_in_use.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
+      "id": "admin POST /api/v1/certificates/letsencrypt",
+      "method": "POST",
+      "path": "/api/v1/certificates/letsencrypt",
+      "surface": "admin",
+      "contract_notes": "user_id (uuid) is required; a team member's id resolves to the account owner. Without it: 422 on user_id. Refusals are 422 with a reason: certificate_invalid, certificate_limit_reached, certificate_request_invalid, certificate_not_replaceable, certificate_not_retryable, issuing_load_balancer_gone, certificate_in_use.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin config/pricing/account mutation excluded from the MCP server's safe allowlist"
+      }
+    },
+    {
       "id": "admin GET /api/v1/placement-policies",
       "method": "GET",
       "path": "/api/v1/placement-policies",
@@ -8595,6 +8700,21 @@
       }
     },
     {
+      "id": "admin GET /api/v1/vpn-gateway/{vpnGatewayId}/peer/{vpnPeerId}/config",
+      "method": "GET",
+      "path": "/api/v1/vpn-gateway/{vpnGatewayId}/peer/{vpnPeerId}/config",
+      "surface": "admin",
+      "contract_notes": "Text file with the peer's private key: needs networking.vpc.manage (403 permission_denied otherwise). A peer of another gateway answers 404; a peer that is not a road warrior answers 422.",
+      "opentofu": {
+        "status": "excluded",
+        "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
+      },
+      "mcp": {
+        "status": "excluded",
+        "reason": "admin read not in the v1 curated admin allowlist; candidate for a later phase"
+      }
+    },
+    {
       "id": "admin POST /api/v1/vpn-gateway/{vpnGatewayId}/peering",
       "method": "POST",
       "path": "/api/v1/vpn-gateway/{vpnGatewayId}/peering",
@@ -8734,6 +8854,7 @@
       "method": "GET",
       "path": "/api/v1/vpn-gateways",
       "surface": "admin",
+      "contract_notes": "Optional filters user_id and vpc_id (uuid); an empty or malformed value answers 422. Without user_id the list holds the gateways of every customer.",
       "opentofu": {
         "status": "excluded",
         "reason": "admin api/v1 surface; the OpenTofu provider is user-scoped IaC and does not model admin endpoints"
@@ -9545,6 +9666,7 @@
       "method": "POST",
       "path": "/api/certificate/{user_certificateId}/retry",
       "surface": "user",
+      "contract_notes": "A retry that cannot start (certificate not failed, no attempts left, name not reachable) answers 422 {success:false, message}; before, it answered 200. The MCP tool treats any non-2xx as an error; nothing to change.",
       "opentofu": {
         "status": "excluded",
         "reason": "operational retry, not declarative"
